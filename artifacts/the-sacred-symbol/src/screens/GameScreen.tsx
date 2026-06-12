@@ -78,17 +78,17 @@ function DialogBox({
       boxShadow: "0 0 48px rgba(50,30,100,0.5)",
       animation: "dlgIn 0.18s ease",
     }}>
-      <div style={{ color: "#4a4a80", fontSize: "0.62rem", letterSpacing: "0.28em", marginBottom: 8 }}>
+      <div style={{ color: "#4a4a80", fontSize: "0.75rem", letterSpacing: "0.25em", marginBottom: 10 }}>
         {d.title}
         <span style={{ float: "right", color: "#303060" }}>{pageIndex + 1} / {d.pages.length}</span>
       </div>
       <p style={{
-        color: "#c0c0dc", fontSize: "0.87rem", lineHeight: "1.85",
-        letterSpacing: "0.03em", margin: 0, minHeight: 56,
+        color: "#c0c0dc", fontSize: "1rem", lineHeight: "1.9",
+        letterSpacing: "0.03em", margin: 0, minHeight: 62,
       }}>
         {d.pages[pageIndex]}
       </p>
-      <div style={{ marginTop: 14, textAlign: "right" }}>
+      <div style={{ marginTop: 16, textAlign: "right" }}>
         <button
           onClick={isLast ? onClose : onNext}
           style={{
@@ -96,7 +96,7 @@ function DialogBox({
             background: "transparent",
             border: `1px solid ${isLast ? "rgba(160,100,255,0.4)" : "rgba(80,120,200,0.35)"}`,
             color: isLast ? "#9070d0" : "#5080b0",
-            padding: "5px 18px", fontSize: "0.68rem", letterSpacing: "0.2em", cursor: "pointer",
+            padding: "7px 22px", fontSize: "0.8rem", letterSpacing: "0.2em", cursor: "pointer",
           }}
         >
           {hint}{isLast ? "закрыть" : "далее"}
@@ -124,7 +124,7 @@ function HUD({
         position: "absolute", top: 14, left: "50%",
         transform: "translateX(-50%)",
         fontFamily: "'Courier New', Courier, monospace",
-        color: lc.accent, fontSize: "0.68rem", letterSpacing: "0.28em",
+        color: lc.accent, fontSize: "0.82rem", letterSpacing: "0.28em",
         textTransform: "uppercase", pointerEvents: "none",
         textShadow: `0 0 14px ${lc.accent}80`,
         transition: "color 0.5s, text-shadow 0.5s",
@@ -137,7 +137,7 @@ function HUD({
       <div style={{
         position: "absolute", top: 14, left: 18,
         fontFamily: "'Courier New', Courier, monospace",
-        fontSize: "0.62rem", letterSpacing: "0.18em", lineHeight: 2,
+        fontSize: "0.76rem", letterSpacing: "0.16em", lineHeight: 2,
         color: "#303058", pointerEvents: "none", userSelect: "none",
       }}>
         <span style={{ color: state.collectedInsights.has(0) ? LAYER_COLORS[0].accent : "#252540" }}>▣ Форма</span>
@@ -153,7 +153,7 @@ function HUD({
           position: "absolute", top: 42, left: "50%",
           transform: "translateX(-50%)",
           fontFamily: "'Courier New', Courier, monospace",
-          color: "#c0c0dc", fontSize: "0.7rem", letterSpacing: "0.2em",
+          color: "#c0c0dc", fontSize: "0.86rem", letterSpacing: "0.18em",
           pointerEvents: "none", animation: "flashIn 0.3s ease",
           whiteSpace: "nowrap",
         }}>
@@ -167,7 +167,7 @@ function HUD({
           position: "absolute", bottom: 96, left: "50%",
           transform: "translateX(-50%)",
           fontFamily: "'Courier New', Courier, monospace",
-          color: "#6868a8", fontSize: "0.7rem", letterSpacing: "0.2em",
+          color: "#6868a8", fontSize: "0.84rem", letterSpacing: "0.18em",
           pointerEvents: "none", animation: "hintIn 0.25s ease",
           whiteSpace: "nowrap",
         }}>
@@ -179,7 +179,7 @@ function HUD({
       <div style={{
         position: "absolute", bottom: 14, right: 18,
         fontFamily: "'Courier New', Courier, monospace",
-        color: "#20203a", fontSize: "0.58rem", letterSpacing: "0.14em",
+        color: "#20203a", fontSize: "0.72rem", letterSpacing: "0.12em",
         lineHeight: 1.9, textAlign: "right",
         pointerEvents: "none", userSelect: "none",
       }}>
@@ -245,9 +245,8 @@ export default function GameScreen({ onFinish }: Props) {
 
   // ── flash helper ──────────────────────────────────────────────────────────
   const showFlash = useCallback((msg: string) => {
-    flashKeyRef.current++;
-    setFlashMsg(`${msg}\u200b`.repeat(flashKeyRef.current % 2 === 0 ? 1 : 1).trimEnd() || msg);
-    setFlashMsg(msg);
+    setFlashMsg(null);
+    requestAnimationFrame(() => setFlashMsg(msg));
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
     flashTimerRef.current = setTimeout(() => setFlashMsg(null), 2800);
   }, []);
@@ -453,7 +452,7 @@ export default function GameScreen({ onFinish }: Props) {
           ctx.shadowColor = "#c03030";
           ctx.shadowBlur = 6;
           ctx.fillStyle = `rgba(200,50,50,${0.6 + p * 0.2})`;
-          ctx.font = "12px monospace";
+          ctx.font = "15px monospace";
           ctx.textAlign = "center"; ctx.textBaseline = "middle";
           ctx.fillText("⊗", sx + TILE_SIZE / 2, sy + TILE_SIZE / 2);
           ctx.restore();
@@ -527,7 +526,7 @@ export default function GameScreen({ onFinish }: Props) {
 
     // Chamber decorations
     ctx.save();
-    ctx.font = "11px 'Courier New', monospace";
+    ctx.font = "14px 'Courier New', monospace";
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     for (const d of CHAMBER_DECOR) {
       if (d.layer !== "all" && d.layer !== state.activeLayer) continue;
@@ -540,7 +539,7 @@ export default function GameScreen({ onFinish }: Props) {
 
     // Room labels
     ctx.save();
-    ctx.font = "8px 'Courier New', monospace";
+    ctx.font = "11px 'Courier New', monospace";
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillStyle = "rgba(50,50,90,0.22)";
     for (const lb of ROOM_LABELS) {
@@ -568,7 +567,7 @@ export default function GameScreen({ onFinish }: Props) {
         ctx.shadowColor = col;
         ctx.shadowBlur = collected ? 4 : (10 + pulse * 8);
         ctx.fillStyle = col;
-        ctx.font = "13px monospace";
+        ctx.font = "16px monospace";
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(collected ? "✉" : "✉", sx, sy);
         if (!collected) {
@@ -588,7 +587,7 @@ export default function GameScreen({ onFinish }: Props) {
         ctx.shadowColor = col;
         ctx.shadowBlur = 12 + pulse * 10;
         ctx.fillStyle = col;
-        ctx.font = "16px monospace";
+        ctx.font = "19px monospace";
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(item.type === "voice" ? "◉" : "∿", sx, sy);
         // Pulse ring
@@ -608,7 +607,7 @@ export default function GameScreen({ onFinish }: Props) {
         ctx.shadowColor = col;
         ctx.shadowBlur = 18 + pulse * 16;
         ctx.fillStyle = col;
-        ctx.font = "18px monospace";
+        ctx.font = "22px monospace";
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText("◈", 0, 0);
         ctx.rotate(-spin * 2);
@@ -624,7 +623,7 @@ export default function GameScreen({ onFinish }: Props) {
         ctx.shadowColor = "#d0c080";
         ctx.shadowBlur = 16 + pulse * 12;
         ctx.fillStyle = `rgba(210,190,100,${0.7 + pulse * 0.2})`;
-        ctx.font = "14px monospace";
+        ctx.font = "17px monospace";
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText("✦", sx, sy);
       }
@@ -633,7 +632,7 @@ export default function GameScreen({ onFinish }: Props) {
         ctx.shadowColor = "#e8e0c0";
         ctx.shadowBlur = 20 + pulse * 18;
         ctx.fillStyle = `rgba(230,220,180,${0.75 + pulse * 0.2})`;
-        ctx.font = "22px monospace";
+        ctx.font = "26px monospace";
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText("◈", sx, sy);
         // Outer ring
