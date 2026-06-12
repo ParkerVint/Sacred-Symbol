@@ -130,8 +130,9 @@ export function stopAmbient(): void {
 
 export type SFXType = 'page' | 'interact' | 'collect' | 'layer' | 'insight' | 'door_open';
 
-/** Play a one-shot sound effect */
+/** Play a one-shot sound effect — fully safe, never throws */
 export function playSFX(type: SFXType): void {
+  try {
   let ac: AudioContext;
   try { ac = getCtx(); } catch { return; }
   if (ac.state === 'suspended') { ac.resume().catch(() => {}); return; }
@@ -254,4 +255,5 @@ export function playSFX(type: SFXType): void {
       break;
     }
   }
+  } catch { /* ignore all audio errors — never break game logic */ }
 }
