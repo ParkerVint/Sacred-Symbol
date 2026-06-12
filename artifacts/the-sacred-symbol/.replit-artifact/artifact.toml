@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "The Sacred Symbol"
+version = "1.0.0"
+id = "artifacts/the-sacred-symbol"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 18289
+
+[services.development]
+run = "pnpm --filter @workspace/the-sacred-symbol run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/the-sacred-symbol", "run", "build" ]
+publicDir = "artifacts/the-sacred-symbol/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "18289"
+BASE_PATH = "/"

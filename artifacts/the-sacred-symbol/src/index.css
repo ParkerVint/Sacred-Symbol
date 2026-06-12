@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+:root {
+  --background: 230 30% 5%;
+  --foreground: 230 20% 85%;
+  --border: 240 20% 20%;
+  --card: 230 25% 8%;
+  --card-foreground: 230 20% 80%;
+  --card-border: 240 20% 18%;
+  --sidebar: 230 25% 6%;
+  --sidebar-foreground: 230 20% 75%;
+  --sidebar-border: 240 20% 15%;
+  --sidebar-primary: 260 60% 55%;
+  --sidebar-primary-foreground: 230 10% 95%;
+  --sidebar-accent: 240 30% 18%;
+  --sidebar-accent-foreground: 230 20% 80%;
+  --sidebar-ring: 260 60% 55%;
+  --popover: 230 25% 8%;
+  --popover-foreground: 230 20% 85%;
+  --popover-border: 240 20% 20%;
+  --primary: 260 60% 55%;
+  --primary-foreground: 230 10% 95%;
+  --secondary: 240 20% 18%;
+  --secondary-foreground: 230 20% 80%;
+  --muted: 240 20% 14%;
+  --muted-foreground: 230 15% 55%;
+  --accent: 240 30% 20%;
+  --accent-foreground: 230 20% 85%;
+  --destructive: 0 60% 45%;
+  --destructive-foreground: 0 0% 95%;
+  --input: 240 20% 22%;
+  --ring: 260 60% 55%;
+  --chart-1: 260 60% 55%;
+  --chart-2: 200 70% 55%;
+  --chart-3: 40 70% 50%;
+  --chart-4: 160 60% 45%;
+  --chart-5: 320 50% 55%;
+
+  --app-font-sans: 'Courier New', Courier, monospace;
+  --app-font-serif: Georgia, serif;
+  --app-font-mono: 'Courier New', Courier, monospace;
+  --radius: 0rem;
+
+  --button-outline: rgba(255,255,255, .08);
+  --badge-outline: rgba(255,255,255, .05);
+  --opaque-button-border-intensity: 9;
+  --elevate-1: rgba(255,255,255, .04);
+  --elevate-2: rgba(255,255,255, .08);
+
+  --primary-border: hsl(var(--primary));
+  --secondary-border: hsl(var(--secondary));
+  --muted-border: hsl(var(--muted));
+  --accent-border: hsl(var(--accent));
+  --destructive-border: hsl(var(--destructive));
+  --sidebar-primary-border: hsl(var(--sidebar-primary));
+  --sidebar-accent-border: hsl(var(--sidebar-accent));
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body, #root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #080810;
+  color: #c8c8e0;
+}
+
+body {
+  font-family: 'Courier New', Courier, monospace;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  outline: none;
+}
+
+button:focus-visible {
+  outline: 1px solid rgba(160, 100, 255, 0.5);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: rgba(160, 100, 255, 0.3);
+  color: #e0d0ff;
+}
+
+::-webkit-scrollbar {
+  width: 4px;
+}
+::-webkit-scrollbar-track {
+  background: #0a0a18;
+}
+::-webkit-scrollbar-thumb {
+  background: #303060;
+}
