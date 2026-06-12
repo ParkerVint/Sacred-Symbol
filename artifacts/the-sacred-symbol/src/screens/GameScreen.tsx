@@ -1,625 +1,604 @@
 import { useEffect, useRef, useCallback, useState } from "react";
-import type { GameState } from "../game/types";
+import type { GameState, Layer } from "../game/types";
 import {
-  TILE_SIZE, MAP_W, MAP_H, MAP_BASE, ITEMS, PLAYER_START, isWall, getTile
+  TILE_SIZE, MAP_W, MAP_H, ITEMS, PLAYER_START,
+  isWall, getTile, ROOM_LABELS, CHAMBER_DECOR,
 } from "../game/mapData";
 import {
-  DIALOGUES, GLYPH_SYMBOLS, CORRECT_ORDER, ITEM_HINTS
+  DIALOGUES, LAYER_NAMES, LAYER_COLORS, ITEM_HINTS,
 } from "../game/content";
+import { pollGamepad } from "../game/gamepadUtil";
 
-// ── helpers ──────────────────────────────────────────────────────────────────
+// ── helpers ───────────────────────────────────────────────────────────────────
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const tileCenter = (t: number) => t * TILE_SIZE + TILE_SIZE / 2;
 
-function tileToPixel(t: number) {
-  return t * TILE_SIZE + TILE_SIZE / 2;
-}
+const MAP_PX_W = MAP_W * TILE_SIZE;
+const MAP_PX_H = MAP_H * TILE_SIZE;
+const MOVE_COOLDOWN = 140; // ms between moves
 
 // ── initial state ─────────────────────────────────────────────────────────────
 function initState(): GameState {
   return {
     phase: "playing",
+    activeLayer: 0,
     collectedIds: new Set(),
-    activatedGlyphs: [],
-    hasArtifact: false,
-    echoVision: false,
-    puzzleSolved: false,
+    collectedInsights: new Set(),
     doorOpen: false,
     activeDialogue: null,
-    pendingDialogue: null,
+    flashMessage: null,
   };
 }
 
-// ── dialog component ──────────────────────────────────────────────────────────
-interface DialogProps {
-  dialogueKey: string;
-  pageIndex: number;
-  onNext: () => void;
-  onClose: () => void;
+// ── item visibility ───────────────────────────────────────────────────────────
+function isVisible(item: (typeof ITEMS)[0], state: GameState): boolean {
+  if (item.visibleInLayer === "all") return true;
+  if (item.visibleInLayer === "synthesis") return state.collectedInsights.size === 3;
+  return item.visibleInLayer === state.activeLayer;
 }
 
-function DialogBox({ dialogueKey, pageIndex, onNext, onClose }: DialogProps) {
-  const d = DIALOGUES[dialogueKey];
+// ── DialogBox component ───────────────────────────────────────────────────────
+function DialogBox({
+  dialogKey, pageIndex, inputMode, onNext, onClose,
+}: {
+  dialogKey: string; pageIndex: number; inputMode: "kb" | "gp";
+  onNext: () => void; onClose: () => void;
+}) {
+  const d = DIALOGUES[dialogKey];
   if (!d) return null;
   const isLast = pageIndex >= d.pages.length - 1;
+  const hint = inputMode === "gp" ? "(A) " : "[E] ";
   return (
     <div style={{
-      position: "absolute",
-      bottom: "30px",
-      left: "50%",
-      transform: "translateX(-50%)",
-      width: "min(680px, 92vw)",
-      background: "rgba(8,8,16,0.95)",
-      border: "1px solid rgba(100,80,180,0.35)",
-      padding: "20px 24px",
+      position: "absolute", bottom: 28, left: "50%",
+      transform: "translateX(-50%)", width: "min(680px, 92vw)",
+      background: "rgba(6,6,14,0.97)",
+      border: "1px solid rgba(100,80,180,0.3)",
+      padding: "18px 22px",
       fontFamily: "'Courier New', Courier, monospace",
-      boxShadow: "0 0 40px rgba(60,40,120,0.4)",
-      animation: "dialogIn 0.2s ease",
+      boxShadow: "0 0 48px rgba(50,30,100,0.5)",
+      animation: "dlgIn 0.18s ease",
     }}>
-      <div style={{ color: "#6060a0", fontSize: "0.65rem", letterSpacing: "0.25em", marginBottom: "10px", textTransform: "uppercase" }}>
+      <div style={{ color: "#4a4a80", fontSize: "0.62rem", letterSpacing: "0.28em", marginBottom: 8 }}>
         {d.title}
-        <span style={{ float: "right", color: "#404060" }}>{pageIndex + 1}/{d.pages.length}</span>
+        <span style={{ float: "right", color: "#303060" }}>{pageIndex + 1} / {d.pages.length}</span>
       </div>
-      <p style={{ color: "#c8c8e0", fontSize: "0.88rem", lineHeight: "1.8", letterSpacing: "0.04em", margin: 0, minHeight: "60px" }}>
+      <p style={{
+        color: "#c0c0dc", fontSize: "0.87rem", lineHeight: "1.85",
+        letterSpacing: "0.03em", margin: 0, minHeight: 56,
+      }}>
         {d.pages[pageIndex]}
       </p>
-      <div style={{ marginTop: "16px", display: "flex", gap: "10px", justifyContent: "flex-end" }}>
-        {isLast ? (
-          <button onClick={onClose} style={btnStyle("#a080d8")}>закрыть [E]</button>
-        ) : (
-          <button onClick={onNext} style={btnStyle("#6080c0")}>далее [E]</button>
-        )}
+      <div style={{ marginTop: 14, textAlign: "right" }}>
+        <button
+          onClick={isLast ? onClose : onNext}
+          style={{
+            fontFamily: "'Courier New', Courier, monospace",
+            background: "transparent",
+            border: `1px solid ${isLast ? "rgba(160,100,255,0.4)" : "rgba(80,120,200,0.35)"}`,
+            color: isLast ? "#9070d0" : "#5080b0",
+            padding: "5px 18px", fontSize: "0.68rem", letterSpacing: "0.2em", cursor: "pointer",
+          }}
+        >
+          {hint}{isLast ? "закрыть" : "далее"}
+        </button>
       </div>
     </div>
   );
 }
 
-function btnStyle(color: string) {
-  return {
-    fontFamily: "'Courier New', Courier, monospace",
-    background: "transparent",
-    border: `1px solid ${color}60`,
-    color,
-    padding: "6px 18px",
-    fontSize: "0.72rem",
-    letterSpacing: "0.18em",
-    cursor: "pointer",
-  } as React.CSSProperties;
-}
-
-// ── echo vision notification ──────────────────────────────────────────────────
-function EchoNotif({ visible }: { visible: boolean }) {
-  return (
-    <div style={{
-      position: "absolute",
-      top: "30px",
-      left: "50%",
-      transform: "translateX(-50%)",
-      fontFamily: "'Courier New', Courier, monospace",
-      color: "#60c0ff",
-      fontSize: "0.75rem",
-      letterSpacing: "0.22em",
-      textTransform: "uppercase",
-      opacity: visible ? 1 : 0,
-      transition: "opacity 0.8s ease",
-      pointerEvents: "none",
-      textShadow: "0 0 20px rgba(96,192,255,0.8)",
-    }}>
-      ◈ эхо-зрение активировано
-    </div>
-  );
-}
-
-// ── HUD ───────────────────────────────────────────────────────────────────────
-function HUD({ state, nearbyHint }: { state: GameState; nearbyHint: string | null }) {
-  const notesCount = ITEMS.filter(it => it.type === "note" && state.collectedIds.has(it.id)).length;
-  const totalNotes = ITEMS.filter(it => it.type === "note").length;
+// ── HUD component ─────────────────────────────────────────────────────────────
+function HUD({
+  state, nearbyHint, inputMode, flashMsg,
+}: {
+  state: GameState; nearbyHint: string | null;
+  inputMode: "kb" | "gp"; flashMsg: string | null;
+}) {
+  const lc = LAYER_COLORS[state.activeLayer];
+  const tabHint = inputMode === "gp" ? "LB/RB" : "Tab";
+  const interactHint = inputMode === "gp" ? "(A)" : "[E]";
 
   return (
     <>
-      {/* Top left status */}
+      {/* Layer indicator — top centre */}
       <div style={{
-        position: "absolute",
-        top: "16px",
-        left: "20px",
+        position: "absolute", top: 14, left: "50%",
+        transform: "translateX(-50%)",
         fontFamily: "'Courier New', Courier, monospace",
-        color: "#404060",
-        fontSize: "0.65rem",
-        letterSpacing: "0.18em",
-        lineHeight: "1.9",
-        pointerEvents: "none",
-        userSelect: "none",
+        color: lc.accent, fontSize: "0.68rem", letterSpacing: "0.28em",
+        textTransform: "uppercase", pointerEvents: "none",
+        textShadow: `0 0 14px ${lc.accent}80`,
+        transition: "color 0.5s, text-shadow 0.5s",
       }}>
-        <div>ЗАПИСИ: {notesCount}/{totalNotes}</div>
-        {state.puzzleSolved && <div style={{ color: "#5080a0" }}>✓ МЕТКИ АКТИВИРОВАНЫ</div>}
-        {state.hasArtifact && <div style={{ color: "#7050a0" }}>✓ СИМВОЛ НАЙДЕН</div>}
-        {state.echoVision && <div style={{ color: "#4090b0" }}>✓ ЭХО-ЗРЕНИЕ</div>}
+        {LAYER_NAMES[state.activeLayer]}
+        <span style={{ color: "#252545", marginLeft: 10 }}>{tabHint}</span>
       </div>
 
-      {/* Nearby item hint */}
-      {nearbyHint && (
+      {/* Insights — top left */}
+      <div style={{
+        position: "absolute", top: 14, left: 18,
+        fontFamily: "'Courier New', Courier, monospace",
+        fontSize: "0.62rem", letterSpacing: "0.18em", lineHeight: 2,
+        color: "#303058", pointerEvents: "none", userSelect: "none",
+      }}>
+        <span style={{ color: state.collectedInsights.has(0) ? LAYER_COLORS[0].accent : "#252540" }}>▣ Форма</span>
+        {"  "}
+        <span style={{ color: state.collectedInsights.has(1) ? LAYER_COLORS[1].accent : "#252540" }}>◎ Значение</span>
+        {"  "}
+        <span style={{ color: state.collectedInsights.has(2) ? LAYER_COLORS[2].accent : "#252540" }}>∿ Наследие</span>
+      </div>
+
+      {/* Flash message — below layer indicator */}
+      {flashMsg && (
         <div style={{
-          position: "absolute",
-          bottom: "100px",
-          left: "50%",
+          position: "absolute", top: 42, left: "50%",
           transform: "translateX(-50%)",
           fontFamily: "'Courier New', Courier, monospace",
-          color: "#8080c0",
-          fontSize: "0.72rem",
-          letterSpacing: "0.2em",
-          pointerEvents: "none",
-          animation: "fadeHint 0.3s ease",
+          color: "#c0c0dc", fontSize: "0.7rem", letterSpacing: "0.2em",
+          pointerEvents: "none", animation: "flashIn 0.3s ease",
+          whiteSpace: "nowrap",
         }}>
-          {nearbyHint}
+          {flashMsg}
         </div>
       )}
 
-      {/* Controls reminder */}
+      {/* Nearby item hint — above dialogue area */}
+      {nearbyHint && (
+        <div style={{
+          position: "absolute", bottom: 96, left: "50%",
+          transform: "translateX(-50%)",
+          fontFamily: "'Courier New', Courier, monospace",
+          color: "#6868a8", fontSize: "0.7rem", letterSpacing: "0.2em",
+          pointerEvents: "none", animation: "hintIn 0.25s ease",
+          whiteSpace: "nowrap",
+        }}>
+          {nearbyHint.replace("[E]", interactHint)}
+        </div>
+      )}
+
+      {/* Controls — bottom right */}
       <div style={{
-        position: "absolute",
-        bottom: "14px",
-        right: "18px",
+        position: "absolute", bottom: 14, right: 18,
         fontFamily: "'Courier New', Courier, monospace",
-        color: "#252540",
-        fontSize: "0.6rem",
-        letterSpacing: "0.14em",
-        lineHeight: "1.8",
-        textAlign: "right",
-        pointerEvents: "none",
-        userSelect: "none",
+        color: "#20203a", fontSize: "0.58rem", letterSpacing: "0.14em",
+        lineHeight: 1.9, textAlign: "right",
+        pointerEvents: "none", userSelect: "none",
       }}>
-        <div>WASD / ↑↓←→  двигаться</div>
-        <div>E  взаимодействие</div>
+        {inputMode === "gp" ? (
+          <>
+            <div>◎ двигаться</div>
+            <div>(A) взаимодействие</div>
+            <div>LB/RB смена слоя</div>
+          </>
+        ) : (
+          <>
+            <div>WASD / ↑↓←→  движение</div>
+            <div>E  взаимодействие</div>
+            <div>Tab  смена слоя</div>
+          </>
+        )}
       </div>
     </>
   );
 }
 
-// ── canvas renderer ───────────────────────────────────────────────────────────
-interface PlayerAnim {
-  worldX: number;
-  worldY: number;
-  targetX: number;
-  targetY: number;
-  moving: boolean;
-  tx: number;
-  ty: number;
-}
-
 // ── main component ────────────────────────────────────────────────────────────
-interface GameScreenProps {
-  onFinish: () => void;
-}
+interface Props { onFinish: () => void }
 
-export default function GameScreen({ onFinish }: GameScreenProps) {
+export default function GameScreen({ onFinish }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [gameState, setGameState] = useState<GameState>(initState);
-  const gameStateRef = useRef<GameState>(gameState);
-  const playerRef = useRef<PlayerAnim>({
-    worldX: tileToPixel(PLAYER_START.tx),
-    worldY: tileToPixel(PLAYER_START.ty),
-    targetX: tileToPixel(PLAYER_START.tx),
-    targetY: tileToPixel(PLAYER_START.ty),
-    moving: false,
-    tx: PLAYER_START.tx,
-    ty: PLAYER_START.ty,
-  });
-  const keysRef = useRef<Set<string>>(new Set());
-  const rafRef = useRef<number>(0);
-  const timeRef = useRef(0);
-  const echoNotifRef = useRef(false);
-  const [showEchoNotif, setShowEchoNotif] = useState(false);
+
+  const [uiState, setUiState] = useState<GameState>(initState);
+  const stateRef = useRef<GameState>(uiState);
+
   const [nearbyHint, setNearbyHint] = useState<string | null>(null);
-  const [glyphsActivatedDisplay, setGlyphsActivatedDisplay] = useState<string[]>([]);
+  const [flashMsg, setFlashMsg] = useState<string | null>(null);
+  const [inputMode, setInputMode] = useState<"kb" | "gp">("kb");
 
-  // Keep ref in sync
-  useEffect(() => {
-    gameStateRef.current = gameState;
-  }, [gameState]);
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // ── update state helper ──
-  const updateState = useCallback((updater: (prev: GameState) => GameState) => {
-    setGameState(prev => {
-      const next = updater(prev);
-      gameStateRef.current = next;
-      return next;
-    });
+  const playerRef = useRef({
+    tx: PLAYER_START.tx, ty: PLAYER_START.ty,
+    worldX: tileCenter(PLAYER_START.tx),
+    worldY: tileCenter(PLAYER_START.ty),
+    targetX: tileCenter(PLAYER_START.tx),
+    targetY: tileCenter(PLAYER_START.ty),
+    moving: false,
+  });
+
+  const keysRef = useRef(new Set<string>());
+  const lastMoveRef = useRef(0);
+  const rafRef = useRef(0);
+  const inputModeRef = useRef<"kb" | "gp">("kb");
+
+  // Keep stateRef in sync
+  useEffect(() => { stateRef.current = uiState; }, [uiState]);
+  useEffect(() => { inputModeRef.current = inputMode; }, [inputMode]);
+
+  // ── flash helper ──────────────────────────────────────────────────────────
+  const showFlash = useCallback((msg: string) => {
+    setFlashMsg(msg);
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = setTimeout(() => setFlashMsg(null), 2800);
   }, []);
 
-  // ── nearby item detection ──
+  // ── nearby item ───────────────────────────────────────────────────────────
   const getNearbyItem = useCallback(() => {
     const { tx, ty } = playerRef.current;
-    const state = gameStateRef.current;
+    const state = stateRef.current;
     for (const item of ITEMS) {
-      if (Math.abs(item.tx - tx) <= 1 && Math.abs(item.ty - ty) <= 1) {
-        if (item.echoOnly && !state.echoVision) continue;
-        if (state.collectedIds.has(item.id) && item.type !== "glyph" && item.type !== "final_door" && item.type !== "echo_figure" && item.type !== "echo_inscription") continue;
-        if (item.type === "glyph" && state.puzzleSolved) continue;
-        if (item.type === "artifact" && state.hasArtifact) continue;
-        return item;
-      }
+      if (!isVisible(item, state)) continue;
+      if (Math.abs(item.tx - tx) > 1 || Math.abs(item.ty - ty) > 1) continue;
+      if (state.collectedIds.has(item.id) && item.type !== "final_door" && item.type !== "synthesis_note") continue;
+      if (item.type === "insight" && state.collectedInsights.has(item.insightLayer!)) continue;
+      return item;
     }
     return null;
   }, []);
 
-  // ── handle interact ──
-  const handleInteract = useCallback(() => {
-    const state = gameStateRef.current;
-    if (state.activeDialogue !== null) {
-      // Advance or close dialogue
-      const d = DIALOGUES[state.activeDialogue.key];
-      if (!d) return;
-      if (state.activeDialogue.pageIndex < d.pages.length - 1) {
-        updateState(s => ({
-          ...s,
-          activeDialogue: { key: s.activeDialogue!.key, pageIndex: s.activeDialogue!.pageIndex + 1 }
-        }));
-      } else {
-        // Close dialogue + run pending action
-        const pending = state.pendingDialogue;
-        updateState(s => ({ ...s, activeDialogue: null, pendingDialogue: null }));
-        if (pending?.onClose) pending.onClose();
+  // ── dialogue helpers ──────────────────────────────────────────────────────
+  const openDialogue = useCallback((key: string, onClose?: () => void) => {
+    setUiState(s => ({ ...s, activeDialogue: { key, pageIndex: 0, onClose } }));
+  }, []);
+
+  const advanceDialogue = useCallback(() => {
+    setUiState(s => {
+      if (!s.activeDialogue) return s;
+      const d = DIALOGUES[s.activeDialogue.key];
+      if (!d) return s;
+      if (s.activeDialogue.pageIndex < d.pages.length - 1) {
+        return { ...s, activeDialogue: { ...s.activeDialogue, pageIndex: s.activeDialogue.pageIndex + 1 } };
       }
+      // Last page → close
+      const cb = s.activeDialogue.onClose;
+      if (cb) setTimeout(cb, 0);
+      return { ...s, activeDialogue: null };
+    });
+  }, []);
+
+  const closeDialogue = useCallback(() => {
+    setUiState(s => {
+      if (!s.activeDialogue) return s;
+      const cb = s.activeDialogue.onClose;
+      if (cb) setTimeout(cb, 0);
+      return { ...s, activeDialogue: null };
+    });
+  }, []);
+
+  // ── layer switch ──────────────────────────────────────────────────────────
+  const switchLayer = useCallback((dir: 1 | -1) => {
+    setUiState(s => {
+      if (s.activeDialogue) return s;
+      const next = ((s.activeLayer + dir + 3) % 3) as Layer;
+      showFlash(LAYER_NAMES[next]);
+      return { ...s, activeLayer: next };
+    });
+  }, [showFlash]);
+
+  // ── interact ──────────────────────────────────────────────────────────────
+  const handleInteract = useCallback(() => {
+    const state = stateRef.current;
+
+    // Advance/close dialogue
+    if (state.activeDialogue) {
+      advanceDialogue();
       return;
     }
 
     const item = getNearbyItem();
     if (!item) return;
 
-    if (item.type === "note" || item.type === "echo_figure" || item.type === "echo_inscription") {
-      updateState(s => ({
-        ...s,
-        collectedIds: new Set([...s.collectedIds, item.id]),
-        activeDialogue: { key: item.id, pageIndex: 0 },
-        pendingDialogue: { key: item.id },
-      }));
+    const mark = (id: string) =>
+      setUiState(s => ({ ...s, collectedIds: new Set([...s.collectedIds, id]) }));
+
+    if (item.type === "archive_note" || item.type === "layer_hint" ||
+        item.type === "voice" || item.type === "consequence" ||
+        item.type === "synthesis_note") {
+      mark(item.id);
+      openDialogue(item.id);
     }
 
-    if (item.type === "glyph" && !state.puzzleSolved) {
-      const alreadyActivated = state.activatedGlyphs.includes(item.id);
-      if (alreadyActivated) return;
-
-      const newGlyphs = [...state.activatedGlyphs, item.id];
-      setGlyphsActivatedDisplay(newGlyphs);
-
-      if (newGlyphs.length === 3) {
-        // Check correctness
-        const correct = CORRECT_ORDER.every((id, i) => newGlyphs[i] === id);
-        if (correct) {
-          updateState(s => ({
-            ...s,
-            activatedGlyphs: newGlyphs,
-            puzzleSolved: true,
-            doorOpen: true,
-            activeDialogue: { key: "glyph_solved", pageIndex: 0 },
-            pendingDialogue: { key: "glyph_solved" },
-          }));
-          setGlyphsActivatedDisplay([]);
-        } else {
-          updateState(s => ({
-            ...s,
-            activatedGlyphs: [], // reset
-            activeDialogue: { key: "glyph_wrong", pageIndex: 0 },
-            pendingDialogue: { key: "glyph_wrong" },
-          }));
-          setGlyphsActivatedDisplay([]);
-        }
-      } else {
-        // First interaction: show tutorial if first glyph
-        if (newGlyphs.length === 1 && state.collectedIds.size === 0) {
-          updateState(s => ({
-            ...s,
-            activatedGlyphs: newGlyphs,
-            activeDialogue: { key: "glyph_interact", pageIndex: 0 },
-            pendingDialogue: { key: "glyph_interact" },
-          }));
-        } else {
-          updateState(s => ({
-            ...s,
-            activatedGlyphs: newGlyphs,
-          }));
-        }
-      }
+    if (item.type === "insight" && !state.collectedInsights.has(item.insightLayer!)) {
+      mark(item.id);
+      const layer = item.insightLayer!;
+      openDialogue(item.id, () => {
+        setUiState(s => {
+          const ni = new Set(s.collectedInsights);
+          ni.add(layer);
+          return { ...s, collectedInsights: ni, doorOpen: ni.size === 3 };
+        });
+        if (layer === 2) showFlash("Дверь в Камеру Синтеза открылась");
+      });
     }
 
-    if (item.type === "artifact" && !state.hasArtifact) {
-      updateState(s => ({
-        ...s,
-        hasArtifact: true,
-        collectedIds: new Set([...s.collectedIds, item.id]),
-        activeDialogue: { key: "artifact", pageIndex: 0 },
-        pendingDialogue: {
-          key: "artifact",
-          onClose: () => {
-            updateState(ss => ({ ...ss, echoVision: true }));
-            if (!echoNotifRef.current) {
-              echoNotifRef.current = true;
-              setShowEchoNotif(true);
-              setTimeout(() => setShowEchoNotif(false), 4000);
-            }
-          }
-        },
-      }));
+    if (item.type === "final_door") {
+      openDialogue("final_door", () => onFinish());
     }
+  }, [advanceDialogue, getNearbyItem, openDialogue, onFinish, showFlash]);
 
-    if (item.type === "final_door" && state.hasArtifact) {
-      updateState(s => ({
-        ...s,
-        activeDialogue: { key: "final_door", pageIndex: 0 },
-        pendingDialogue: {
-          key: "final_door",
-          onClose: () => onFinish(),
-        },
-      }));
-    }
-  }, [getNearbyItem, updateState, onFinish]);
+  // Keep callbacks in refs for RAF loop
+  const handleInteractRef = useRef(handleInteract);
+  const switchLayerRef = useRef(switchLayer);
+  useEffect(() => { handleInteractRef.current = handleInteract; }, [handleInteract]);
+  useEffect(() => { switchLayerRef.current = switchLayer; }, [switchLayer]);
 
-  // ── key handling ──
+  // ── keyboard ──────────────────────────────────────────────────────────────
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","w","a","s","d","e","E"].includes(e.key)) {
+    const dn = (e: KeyboardEvent) => {
+      const k = e.key;
+      if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","w","a","s","d","e","E","Tab"].includes(k)) {
         e.preventDefault();
       }
-
-      if (e.key === "e" || e.key === "E") {
-        handleInteract();
-        return;
-      }
-
-      keysRef.current.add(e.key);
+      if (k === "e" || k === "E") { setInputMode("kb"); handleInteractRef.current(); return; }
+      if (k === "Tab") { setInputMode("kb"); switchLayerRef.current(1); return; }
+      keysRef.current.add(k);
+      setInputMode("kb");
     };
-    const onKeyUp = (e: KeyboardEvent) => { keysRef.current.delete(e.key); };
+    const up = (e: KeyboardEvent) => keysRef.current.delete(e.key);
+    window.addEventListener("keydown", dn);
+    window.addEventListener("keyup", up);
+    return () => { window.removeEventListener("keydown", dn); window.removeEventListener("keyup", up); };
+  }, []);
 
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    return () => { window.removeEventListener("keydown", onKeyDown); window.removeEventListener("keyup", onKeyUp); };
-  }, [handleInteract]);
-
-  // ── canvas drawing ──
+  // ── canvas draw ───────────────────────────────────────────────────────────
   const draw = useCallback((ctx: CanvasRenderingContext2D, t: number, state: GameState) => {
-    const cw = ctx.canvas.width;
-    const ch = ctx.canvas.height;
-    const camX = Math.round(playerRef.current.worldX - cw / 2);
-    const camY = Math.round(playerRef.current.worldY - ch / 2);
+    const cw = ctx.canvas.width, ch = ctx.canvas.height;
+    const lc = LAYER_COLORS[state.activeLayer];
 
-    ctx.clearRect(0, 0, cw, ch);
+    // Camera
+    const rawCX = playerRef.current.worldX - cw / 2;
+    const rawCY = playerRef.current.worldY - ch / 2;
+    const camX = cw >= MAP_PX_W ? (MAP_PX_W - cw) / 2 : clamp(rawCX, 0, MAP_PX_W - cw);
+    const camY = ch >= MAP_PX_H ? (MAP_PX_H - ch) / 2 : clamp(rawCY, 0, MAP_PX_H - ch);
 
-    // Background
-    ctx.fillStyle = "#080810";
+    // Clear
+    ctx.fillStyle = "#07070f";
     ctx.fillRect(0, 0, cw, ch);
 
-    // Draw tiles
+    // Tiles
     for (let ty = 0; ty < MAP_H; ty++) {
       for (let tx = 0; tx < MAP_W; tx++) {
         const tile = getTile(tx, ty, state.doorOpen);
         const sx = tx * TILE_SIZE - camX;
         const sy = ty * TILE_SIZE - camY;
+        if (sx + TILE_SIZE < 0 || sx > cw || sy + TILE_SIZE < 0 || sy > ch) continue;
 
         if (tile === 0) {
-          ctx.fillStyle = "#0c0c18";
+          ctx.fillStyle = "#0a0a16";
           ctx.fillRect(sx, sy, TILE_SIZE, TILE_SIZE);
-          // subtle wall top-left highlight
-          ctx.fillStyle = "rgba(60,60,100,0.12)";
+          ctx.fillStyle = "rgba(50,50,90,0.08)";
           ctx.fillRect(sx, sy, TILE_SIZE, 1);
           ctx.fillRect(sx, sy, 1, TILE_SIZE);
         } else if (tile === 1) {
-          ctx.fillStyle = "#14142a";
+          ctx.fillStyle = lc.floor;
           ctx.fillRect(sx, sy, TILE_SIZE, TILE_SIZE);
-          // floor grid
-          ctx.strokeStyle = "rgba(30,30,60,0.5)";
+          ctx.strokeStyle = "rgba(28,28,56,0.55)";
           ctx.lineWidth = 0.5;
           ctx.strokeRect(sx + 0.5, sy + 0.5, TILE_SIZE - 1, TILE_SIZE - 1);
         } else if (tile === 2) {
           // Locked door
-          ctx.fillStyle = "#1a0808";
+          ctx.fillStyle = "#120808";
           ctx.fillRect(sx, sy, TILE_SIZE, TILE_SIZE);
-          const pulse = 0.5 + 0.5 * Math.sin(t * 0.003);
-          ctx.fillStyle = `rgba(180,40,40,${0.3 + pulse * 0.3})`;
+          const p = 0.5 + 0.5 * Math.sin(t * 0.003);
+          ctx.fillStyle = `rgba(160,30,30,${0.25 + p * 0.3})`;
           ctx.fillRect(sx + 6, sy + 6, TILE_SIZE - 12, TILE_SIZE - 12);
-          ctx.fillStyle = `rgba(220,60,60,${0.6 + pulse * 0.2})`;
-          ctx.font = "16px monospace";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
+          ctx.save();
+          ctx.shadowColor = "#c03030";
+          ctx.shadowBlur = 6;
+          ctx.fillStyle = `rgba(200,50,50,${0.6 + p * 0.2})`;
+          ctx.font = "12px monospace";
+          ctx.textAlign = "center"; ctx.textBaseline = "middle";
           ctx.fillText("⊗", sx + TILE_SIZE / 2, sy + TILE_SIZE / 2);
+          ctx.restore();
         }
       }
     }
 
-    // Echo vision overlay
-    if (state.echoVision) {
-      const grad = ctx.createRadialGradient(cw/2, ch/2, 0, cw/2, ch/2, Math.max(cw,ch)/1.5);
-      grad.addColorStop(0, "rgba(40,80,140,0.04)");
-      grad.addColorStop(1, "rgba(20,40,100,0.14)");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, cw, ch);
-    }
+    // Layer tint overlay
+    ctx.fillStyle = lc.tint;
+    ctx.fillRect(0, 0, cw, ch);
 
-    // Draw items
-    for (const item of ITEMS) {
-      if (item.echoOnly && !state.echoVision) continue;
-
-      const sx = item.tx * TILE_SIZE - camX + TILE_SIZE / 2;
-      const sy = item.ty * TILE_SIZE - camY + TILE_SIZE / 2;
-      const pulse = 0.5 + 0.5 * Math.sin(t * 0.002 + item.tx * 0.7);
-
-      if (item.type === "note" && !state.collectedIds.has(item.id)) {
-        // Amber glow note
-        ctx.save();
-        ctx.shadowColor = "#c8a030";
-        ctx.shadowBlur = 14 + pulse * 10;
-        ctx.fillStyle = `rgba(200,160,40,${0.7 + pulse * 0.2})`;
-        ctx.font = "14px monospace";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("✉", sx, sy);
-        ctx.restore();
-      }
-
-      if (item.type === "glyph") {
-        const activated = state.activatedGlyphs.includes(item.id) || state.puzzleSolved;
-        const sym = GLYPH_SYMBOLS[item.id] || "?";
-        ctx.save();
-        if (activated) {
-          ctx.shadowColor = "#60c0ff";
-          ctx.shadowBlur = 20 + pulse * 16;
-          ctx.fillStyle = `rgba(96,192,255,${0.9 + pulse * 0.08})`;
-        } else {
-          ctx.shadowColor = "#3060a0";
-          ctx.shadowBlur = 8 + pulse * 6;
-          ctx.fillStyle = `rgba(60,100,180,${0.5 + pulse * 0.2})`;
-        }
-        ctx.font = `${activated ? 18 : 14}px monospace`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(sym, sx, sy);
-        ctx.restore();
-      }
-
-      if (item.type === "artifact" && !state.hasArtifact) {
-        ctx.save();
-        ctx.shadowColor = "#b080ff";
-        ctx.shadowBlur = 22 + pulse * 18;
-        const angle = t * 0.001;
-        ctx.translate(sx, sy);
-        ctx.rotate(angle);
-        ctx.fillStyle = `rgba(180,128,255,${0.85 + pulse * 0.1})`;
-        ctx.font = "20px monospace";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("✦", 0, 0);
-        ctx.restore();
-      }
-
-      if ((item.type === "echo_figure" || item.type === "echo_inscription") && state.echoVision) {
-        ctx.save();
-        ctx.globalAlpha = 0.35 + pulse * 0.2;
-        ctx.shadowColor = "#60b8ff";
-        ctx.shadowBlur = 16;
-        ctx.fillStyle = "#80c8ff";
-        ctx.font = item.type === "echo_figure" ? "22px monospace" : "13px monospace";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(item.type === "echo_figure" ? "👤" : "✦", sx, sy);
-        ctx.restore();
-      }
-
-      if (item.type === "final_door" && state.hasArtifact) {
-        ctx.save();
-        ctx.shadowColor = "#fff0a0";
-        ctx.shadowBlur = 20 + pulse * 14;
-        ctx.fillStyle = `rgba(255,230,120,${0.7 + pulse * 0.25})`;
-        ctx.font = "20px monospace";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("◈", sx, sy);
-        ctx.restore();
-      }
-    }
-
-    // Draw room labels (faint background text)
+    // Chamber decorations
     ctx.save();
-    ctx.font = "9px 'Courier New', monospace";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = "rgba(60,60,100,0.25)";
-    const labels = [
-      { tx: 9, ty: 2,  text: "СЕВЕРНЫЙ ЗАЛ" },
-      { tx: 11, ty: 9, text: "ЦЕНТРАЛЬНЫЙ ЗАЛ" },
-      { tx: 9, ty: 17, text: state.doorOpen ? "СКРЫТЫЙ ЧЕРТОГ" : "" },
-    ];
-    for (const l of labels) {
-      if (!l.text) continue;
-      ctx.fillText(l.text, l.tx * TILE_SIZE - camX + TILE_SIZE/2, l.ty * TILE_SIZE - camY + TILE_SIZE/2);
+    ctx.font = "11px 'Courier New', monospace";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    for (const d of CHAMBER_DECOR) {
+      if (d.layer !== "all" && d.layer !== state.activeLayer) continue;
+      const sx = d.tx * TILE_SIZE - camX + TILE_SIZE / 2;
+      const sy = d.ty * TILE_SIZE - camY + TILE_SIZE / 2;
+      ctx.fillStyle = lc.wallNote;
+      ctx.fillText(d.sym, sx, sy);
     }
     ctx.restore();
 
-    // Draw player
+    // Room labels
+    ctx.save();
+    ctx.font = "8px 'Courier New', monospace";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(50,50,90,0.22)";
+    for (const lb of ROOM_LABELS) {
+      const sx = lb.tx * TILE_SIZE - camX + TILE_SIZE / 2;
+      const sy = lb.ty * TILE_SIZE - camY + TILE_SIZE / 2;
+      ctx.fillText(lb.text, sx, sy);
+    }
+    ctx.restore();
+
+    // Items
+    for (const item of ITEMS) {
+      if (!isVisible(item, state)) continue;
+      const sx = item.tx * TILE_SIZE - camX + TILE_SIZE / 2;
+      const sy = item.ty * TILE_SIZE - camY + TILE_SIZE / 2;
+      if (sx < -40 || sx > cw + 40 || sy < -40 || sy > ch + 40) continue;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 0.0018 + item.tx * 0.8 + item.ty * 0.5);
+      const collected = state.collectedIds.has(item.id);
+      const insightDone = item.type === "insight" && state.collectedInsights.has(item.insightLayer!);
+
+      ctx.save();
+
+      if (item.type === "archive_note" || item.type === "layer_hint") {
+        if (collected) { ctx.globalAlpha = 0.25; }
+        const col = item.type === "layer_hint" ? LAYER_COLORS[0].accent : "#c09028";
+        ctx.shadowColor = col;
+        ctx.shadowBlur = 10 + pulse * 8;
+        ctx.fillStyle = col;
+        ctx.font = "13px monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText("✉", sx, sy);
+      }
+
+      if ((item.type === "voice" || item.type === "consequence") && !collected) {
+        const col = item.type === "voice" ? LAYER_COLORS[1].accent : LAYER_COLORS[2].accent;
+        ctx.globalAlpha = 0.4 + pulse * 0.4;
+        ctx.shadowColor = col;
+        ctx.shadowBlur = 12 + pulse * 10;
+        ctx.fillStyle = col;
+        ctx.font = "16px monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(item.type === "voice" ? "◉" : "∿", sx, sy);
+      }
+
+      if (item.type === "insight" && !insightDone) {
+        const col = LAYER_COLORS[item.insightLayer!].accent;
+        const spin = t * 0.0008;
+        ctx.translate(sx, sy);
+        ctx.rotate(spin);
+        ctx.shadowColor = col;
+        ctx.shadowBlur = 18 + pulse * 16;
+        ctx.fillStyle = col;
+        ctx.font = "18px monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText("◈", 0, 0);
+      }
+
+      if (item.type === "synthesis_note" && !collected) {
+        ctx.shadowColor = "#d0c080";
+        ctx.shadowBlur = 16 + pulse * 12;
+        ctx.fillStyle = `rgba(210,190,100,${0.7 + pulse * 0.2})`;
+        ctx.font = "14px monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText("✦", sx, sy);
+      }
+
+      if (item.type === "final_door") {
+        ctx.shadowColor = "#e8e0c0";
+        ctx.shadowBlur = 20 + pulse * 18;
+        ctx.fillStyle = `rgba(230,220,180,${0.75 + pulse * 0.2})`;
+        ctx.font = "22px monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText("◈", sx, sy);
+      }
+
+      ctx.restore();
+    }
+
+    // Player
     const px = playerRef.current.worldX - camX;
     const py = playerRef.current.worldY - camY;
+    const breathe = 0.5 + 0.5 * Math.sin(t * 0.0012);
     ctx.save();
-    ctx.shadowColor = "#e0e0ff";
-    ctx.shadowBlur = 14 + 6 * Math.sin(t * 0.0015);
+    ctx.shadowColor = "#d0d0f8";
+    ctx.shadowBlur = 12 + breathe * 8;
     ctx.beginPath();
-    ctx.arc(px, py, 7, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(230,230,255,0.95)";
+    ctx.arc(px, py, 6, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(225,225,250,0.95)";
     ctx.fill();
-    // Inner dot
     ctx.shadowBlur = 0;
     ctx.beginPath();
     ctx.arc(px, py, 2, 0, Math.PI * 2);
-    ctx.fillStyle = "#a0a0d0";
+    ctx.fillStyle = "#9898c8";
     ctx.fill();
     ctx.restore();
 
     // Vignette
-    const vig = ctx.createRadialGradient(cw/2, ch/2, cw*0.3, cw/2, ch/2, cw*0.75);
+    const vig = ctx.createRadialGradient(cw / 2, ch / 2, cw * 0.25, cw / 2, ch / 2, cw * 0.72);
     vig.addColorStop(0, "rgba(0,0,0,0)");
-    vig.addColorStop(1, "rgba(0,0,0,0.6)");
+    vig.addColorStop(1, "rgba(0,0,0,0.62)");
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, cw, ch);
   }, []);
 
-  // ── main game loop ──
+  // ── RAF / game loop ───────────────────────────────────────────────────────
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const MOVE_SPEED = 0.18;
+    let hintFrame = 0;
 
-    let lastMoveTime = 0;
-    const MOVE_COOLDOWN = 130; // ms
-
-    const loop = (timestamp: number) => {
-      timeRef.current = timestamp;
-      const state = gameStateRef.current;
+    const loop = (t: number) => {
+      const state = stateRef.current;
       const ctx = canvas.getContext("2d")!;
 
-      // Movement — only when no dialogue
-      if (state.activeDialogue === null && !playerRef.current.moving) {
-        const now = timestamp;
-        if (now - lastMoveTime > MOVE_COOLDOWN) {
-          let dx = 0, dy = 0;
+      // Poll gamepad
+      const gp = pollGamepad();
+
+      // Detect input mode
+      if (gp.connected && (gp.moveX !== 0 || gp.moveY !== 0 || gp.justAction || gp.justLayerNext || gp.justLayerPrev)) {
+        if (inputModeRef.current !== "gp") setInputMode("gp");
+      }
+
+      // Gamepad: layer switch
+      if (!state.activeDialogue) {
+        if (gp.justLayerNext) switchLayerRef.current(1);
+        if (gp.justLayerPrev) switchLayerRef.current(-1);
+      }
+
+      // Gamepad / keyboard: interact
+      if (gp.justAction) handleInteractRef.current();
+
+      // Movement
+      if (!state.activeDialogue && !playerRef.current.moving) {
+        const now = t;
+        if (now - lastMoveRef.current >= MOVE_COOLDOWN) {
           const keys = keysRef.current;
-          if (keys.has("ArrowLeft") || keys.has("a")) dx = -1;
-          else if (keys.has("ArrowRight") || keys.has("d")) dx = 1;
-          else if (keys.has("ArrowUp") || keys.has("w")) dy = -1;
-          else if (keys.has("ArrowDown") || keys.has("s")) dy = 1;
+          let dx = 0, dy = 0;
+
+          if (gp.connected) {
+            dx = gp.moveX; dy = gp.moveY;
+          }
+          if (dx === 0 && dy === 0) {
+            if (keys.has("ArrowLeft") || keys.has("a"))  dx = -1;
+            else if (keys.has("ArrowRight") || keys.has("d")) dx = 1;
+            if (keys.has("ArrowUp") || keys.has("w"))   dy = -1;
+            else if (keys.has("ArrowDown") || keys.has("s")) dy = 1;
+          }
 
           if (dx !== 0 || dy !== 0) {
-            const newTx = playerRef.current.tx + dx;
-            const newTy = playerRef.current.ty + dy;
-            if (!isWall(newTx, newTy, state.doorOpen)) {
-              playerRef.current.tx = newTx;
-              playerRef.current.ty = newTy;
-              playerRef.current.targetX = tileToPixel(newTx);
-              playerRef.current.targetY = tileToPixel(newTy);
+            const nx = playerRef.current.tx + Math.round(dx);
+            const ny = playerRef.current.ty + Math.round(dy);
+            if (!isWall(nx, ny, state.doorOpen)) {
+              playerRef.current.tx = nx;
+              playerRef.current.ty = ny;
+              playerRef.current.targetX = tileCenter(nx);
+              playerRef.current.targetY = tileCenter(ny);
               playerRef.current.moving = true;
-              lastMoveTime = now;
+              lastMoveRef.current = now;
             }
           }
         }
       }
 
-      // Smooth position interpolation
+      // Smooth player lerp
       if (playerRef.current.moving) {
-        playerRef.current.worldX = lerp(playerRef.current.worldX, playerRef.current.targetX, MOVE_SPEED);
-        playerRef.current.worldY = lerp(playerRef.current.worldY, playerRef.current.targetY, MOVE_SPEED);
-        const distX = Math.abs(playerRef.current.worldX - playerRef.current.targetX);
-        const distY = Math.abs(playerRef.current.worldY - playerRef.current.targetY);
-        if (distX < 0.8 && distY < 0.8) {
+        playerRef.current.worldX = lerp(playerRef.current.worldX, playerRef.current.targetX, 0.2);
+        playerRef.current.worldY = lerp(playerRef.current.worldY, playerRef.current.targetY, 0.2);
+        if (
+          Math.abs(playerRef.current.worldX - playerRef.current.targetX) < 0.8 &&
+          Math.abs(playerRef.current.worldY - playerRef.current.targetY) < 0.8
+        ) {
           playerRef.current.worldX = playerRef.current.targetX;
           playerRef.current.worldY = playerRef.current.targetY;
           playerRef.current.moving = false;
         }
       }
 
-      // Nearby item hint
-      const nearby = getNearbyItem();
-      const hintText = nearby ? (ITEM_HINTS[nearby.id] || null) : null;
-      setNearbyHint(hintText);
+      // Update nearby hint (every 6 frames)
+      if (hintFrame++ % 6 === 0) {
+        const nearby = getNearbyItem();
+        setNearbyHint(nearby ? (ITEM_HINTS[nearby.id] ?? null) : null);
+      }
 
-      // Draw
-      draw(ctx, timestamp, state);
-
+      draw(ctx, t, state);
       rafRef.current = requestAnimationFrame(loop);
     };
 
@@ -627,75 +606,42 @@ export default function GameScreen({ onFinish }: GameScreenProps) {
     return () => cancelAnimationFrame(rafRef.current);
   }, [draw, getNearbyItem]);
 
-  // ── canvas resize ──
+  // ── canvas resize ─────────────────────────────────────────────────────────
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const resize = () => {
-      const container = canvas.parentElement!;
-      canvas.width = container.clientWidth;
-      canvas.height = container.clientHeight;
+      canvas.width = canvas.parentElement!.clientWidth;
+      canvas.height = canvas.parentElement!.clientHeight;
     };
     resize();
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
 
-  const currentDialogue = gameState.activeDialogue
-    ? DIALOGUES[gameState.activeDialogue.key]
-    : null;
-
   return (
-    <div style={{ width: "100%", height: "100%", position: "relative", background: "#080810", overflow: "hidden" }}>
+    <div style={{ width: "100%", height: "100%", position: "relative", background: "#07070f", overflow: "hidden" }}>
       <canvas ref={canvasRef} style={{ display: "block", width: "100%", height: "100%" }} />
 
-      <HUD state={gameState} nearbyHint={nearbyHint} />
-      <EchoNotif visible={showEchoNotif} />
+      <HUD state={uiState} nearbyHint={nearbyHint} inputMode={inputMode} flashMsg={flashMsg} />
 
-      {/* Glyph progress indicator */}
-      {glyphsActivatedDisplay.length > 0 && !gameState.puzzleSolved && (
-        <div style={{
-          position: "absolute",
-          top: "16px",
-          left: "50%",
-          transform: "translateX(-50%)",
-          fontFamily: "'Courier New', Courier, monospace",
-          color: "#5080c0",
-          fontSize: "1.1rem",
-          letterSpacing: "0.3em",
-          pointerEvents: "none",
-          textShadow: "0 0 12px rgba(80,128,200,0.7)",
-        }}>
-          {glyphsActivatedDisplay.map(id => GLYPH_SYMBOLS[id] || "?").join(" ")}
-        </div>
-      )}
-
-      {/* Dialogue overlay */}
-      {gameState.activeDialogue && currentDialogue && (
+      {uiState.activeDialogue && (
         <DialogBox
-          dialogueKey={gameState.activeDialogue.key}
-          pageIndex={gameState.activeDialogue.pageIndex}
-          onNext={() => updateState(s => ({
-            ...s,
-            activeDialogue: { key: s.activeDialogue!.key, pageIndex: s.activeDialogue!.pageIndex + 1 }
-          }))}
-          onClose={() => {
-            const pending = gameState.pendingDialogue;
-            updateState(s => ({ ...s, activeDialogue: null, pendingDialogue: null }));
-            if (pending?.onClose) pending.onClose();
-          }}
+          dialogKey={uiState.activeDialogue.key}
+          pageIndex={uiState.activeDialogue.pageIndex}
+          inputMode={inputMode}
+          onNext={advanceDialogue}
+          onClose={closeDialogue}
         />
       )}
 
       <style>{`
-        @keyframes dialogIn {
-          from { opacity: 0; transform: translateX(-50%) translateY(10px); }
-          to { opacity: 1; transform: translateX(-50%) translateY(0); }
+        @keyframes dlgIn {
+          from { opacity:0; transform:translateX(-50%) translateY(8px); }
+          to   { opacity:1; transform:translateX(-50%) translateY(0); }
         }
-        @keyframes fadeHint {
-          from { opacity: 0; }
-          to { opacity: 1; }
-        }
+        @keyframes hintIn { from { opacity:0; } to { opacity:1; } }
+        @keyframes flashIn { from { opacity:0; transform:translateX(-50%) translateY(-4px); } to { opacity:1; transform:translateX(-50%) translateY(0); } }
       `}</style>
     </div>
   );

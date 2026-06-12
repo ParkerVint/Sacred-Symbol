@@ -1,202 +1,275 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { pollGamepad } from "../game/gamepadUtil";
 
 interface FinalScreenProps {
   onRestart: () => void;
 }
 
+const CHOICES = [
+  { key: "a", text: "В самом символе — в его изначальной форме и происхождении" },
+  { key: "b", text: "В том, кто смотрит — каждый создаёт смысл заново" },
+  { key: "c", text: "В пространстве между символом и наблюдателем — в акте встречи" },
+  { key: "d", text: "Нигде. Смысл — это иллюзия, которую мы создаём, чтобы выжить" },
+  { key: "e", text: "Не знаю. Вопрос важнее любого ответа" },
+];
+
+const ENDINGS: Record<string, { lines: string[]; color: string }> = {
+  a: {
+    color: "#c8a030",
+    lines: [
+      "Ты веришь, что у знаков есть собственная природа, независимая от наблюдателя.",
+      "Основательница архива писала: «Это утешительная мысль. Она даёт нам ощущение, что истина существует до нас.»",
+      "«Но именно эта вера позволила многим объявить своё толкование единственно верным.»",
+      "Это тоже интерпретация.",
+    ],
+  },
+  b: {
+    color: "#60b0ff",
+    lines: [
+      "Ты веришь, что смысл рождается только в акте восприятия.",
+      "Ткачиха, чей голос ты слышал, прожила жизнь с узором, который ей передала мать.",
+      "Для неё смысл не был создан заново — он был унаследован, прожит, вплетён в годы.",
+      "Это тоже интерпретация.",
+    ],
+  },
+  c: {
+    color: "#9a50d0",
+    lines: [
+      "Ты видишь смысл как отношение, а не как свойство или акт.",
+      "Библиотекарь XII века провёл жизнь в этом «пространстве между» — изучая голоса, не выбирая среди них.",
+      "Он не нашёл ответа. Но вопрос держал его в движении сорок лет.",
+      "Это тоже интерпретация.",
+    ],
+  },
+  d: {
+    color: "#606080",
+    lines: [
+      "Возможно. Но основательница архива возразила бы: иллюзии, в которые верят миллионы, меняют реальность.",
+      "Символ, который «всего лишь иллюзия», разрушил торговый союз. Объединил народы. Стал инструментом ужаса.",
+      "Называть это иллюзией — значит недооценивать силу коллективного воображения.",
+      "Это тоже интерпретация.",
+    ],
+  },
+  e: {
+    color: "#80c8a0",
+    lines: [
+      "Путешественник, чей голос ты слышал, пришёл к тому же после сорока лет странствий.",
+      "«Я перестал искать ответ,» — писал он. — «Но я не перестал искать.»",
+      "Архив был создан не для ответов. Он был создан для людей, которые не перестают спрашивать.",
+      "Добро пожаловать в архив.",
+    ],
+  },
+};
+
 export default function FinalScreen({ onRestart }: FinalScreenProps) {
   const [phase, setPhase] = useState(0);
+  const [selectedIdx, setSelectedIdx] = useState(0);
   const [choice, setChoice] = useState<string | null>(null);
-  const [showEnd, setShowEnd] = useState(false);
+  const [showEnding, setShowEnding] = useState(false);
+  const [showRestart, setShowRestart] = useState(false);
+  const [inputMode, setInputMode] = useState<"kb" | "gp">("kb");
 
+  const rafRef = useRef(0);
+  const phaseRef = useRef(0);
+  const choiceRef = useRef<string | null>(null);
+  const selectedRef = useRef(0);
+  const inputModeRef = useRef<"kb" | "gp">("kb");
+
+  useEffect(() => { phaseRef.current = phase; }, [phase]);
+  useEffect(() => { choiceRef.current = choice; }, [choice]);
+  useEffect(() => { selectedRef.current = selectedIdx; }, [selectedIdx]);
+  useEffect(() => { inputModeRef.current = inputMode; }, [inputMode]);
+
+  // Phase timers
   useEffect(() => {
-    const t1 = setTimeout(() => setPhase(1), 800);
-    const t2 = setTimeout(() => setPhase(2), 2000);
-    const t3 = setTimeout(() => setPhase(3), 3500);
+    const t1 = setTimeout(() => setPhase(1), 600);
+    const t2 = setTimeout(() => setPhase(2), 1800);
+    const t3 = setTimeout(() => setPhase(3), 3200);
     return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
   }, []);
 
-  const handleChoice = (c: string) => {
-    setChoice(c);
-    setTimeout(() => setShowEnd(true), 2000);
+  // Gamepad loop
+  useEffect(() => {
+    const loop = () => {
+      const gp = pollGamepad();
+      if (!gp.connected) { rafRef.current = requestAnimationFrame(loop); return; }
+
+      if (gp.connected) setInputMode("gp");
+
+      if (!choiceRef.current && phaseRef.current >= 3) {
+        if (gp.justLayerNext || gp.moveY > 0.5) {
+          setSelectedIdx(i => Math.min(i + 1, CHOICES.length - 1));
+        }
+        if (gp.justLayerPrev || gp.moveY < -0.5) {
+          setSelectedIdx(i => Math.max(i - 1, 0));
+        }
+        if (gp.justAction) {
+          confirmChoice(CHOICES[selectedRef.current].key);
+        }
+      }
+
+      if (choiceRef.current && showRestart && gp.justAction) {
+        onRestart();
+      }
+
+      rafRef.current = requestAnimationFrame(loop);
+    };
+    rafRef.current = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(rafRef.current);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showRestart, onRestart]);
+
+  // Keyboard navigation
+  useEffect(() => {
+    const dn = (e: KeyboardEvent) => {
+      if (!choice && phase >= 3) {
+        if (e.key === "ArrowDown" || e.key === "s") {
+          e.preventDefault();
+          setSelectedIdx(i => Math.min(i + 1, CHOICES.length - 1));
+          setInputMode("kb");
+        }
+        if (e.key === "ArrowUp" || e.key === "w") {
+          e.preventDefault();
+          setSelectedIdx(i => Math.max(i - 1, 0));
+          setInputMode("kb");
+        }
+        if (e.key === "Enter" || e.key === "e" || e.key === "E") {
+          e.preventDefault();
+          confirmChoice(CHOICES[selectedIdx].key);
+        }
+      }
+      if (choice && showRestart && (e.key === "Enter" || e.key === "r")) {
+        onRestart();
+      }
+    };
+    window.addEventListener("keydown", dn);
+    return () => window.removeEventListener("keydown", dn);
+  }, [choice, phase, selectedIdx, showRestart, onRestart]);
+
+  const confirmChoice = (key: string) => {
+    if (choiceRef.current) return;
+    setChoice(key);
+    choiceRef.current = key;
+    setTimeout(() => setShowEnding(true), 400);
+    setTimeout(() => setShowRestart(true), 2600);
   };
 
-  const endings: Record<string, { text: string; color: string }> = {
-    a: {
-      text: "«Смысл символа всегда был задан заранее — его создателем, его историей, его функцией. Мы лишь открываем то, что в нём уже заложено.»\n\nТы веришь, что у знаков есть истинная природа. Это тоже интерпретация.",
-      color: "#c8a830"
-    },
-    b: {
-      text: "«Смысл символа полностью создаётся теми, кто его видит. Без наблюдателя нет ни знака, ни значения.»\n\nТы веришь, что смысл возникает в момент восприятия. Это тоже интерпретация.",
-      color: "#60c0ff"
-    },
-    c: {
-      text: "«Смысл символа рождается в пространстве между создателем и наблюдателем — ни один из них не владеет им полностью.»\n\nТы веришь, что смысл — это диалог. Это тоже интерпретация.",
-      color: "#a080d8"
-    },
-    d: {
-      text: "«Не знаю. Я думал об этом, видел записи, слышал голоса прошлого — и всё равно не уверен.»\n\nНеопределённость — тоже ответ. Возможно, самый честный из всех.",
-      color: "#80c8a0"
-    }
-  };
+  const ending = choice ? ENDINGS[choice] : null;
+  const interactHint = inputMode === "gp" ? "(A)" : "[Enter]";
+  const navHint = inputMode === "gp" ? "◎ выбор · (A) подтвердить" : "↑↓ выбор · Enter подтвердить";
 
   return (
-    <div
-      style={{
-        width: "100%",
-        height: "100%",
-        background: "radial-gradient(ellipse at center, #0e0e1e 0%, #080810 70%)",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "40px 20px",
-        position: "relative",
-        overflow: "hidden",
-      }}
-    >
+    <div style={{
+      width: "100%", height: "100%",
+      background: "radial-gradient(ellipse at 50% 50%, #0e0e1e 0%, #07070f 70%)",
+      display: "flex", flexDirection: "column",
+      alignItems: "center", justifyContent: "center",
+      padding: "40px 20px", position: "relative", overflow: "hidden",
+      fontFamily: "'Courier New', Courier, monospace",
+    }}>
       {/* Background grid */}
       <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0.04 }}>
         <defs>
-          <pattern id="grid2" width="40" height="40" patternUnits="userSpaceOnUse">
-            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#5060a0" strokeWidth="0.5" />
+          <pattern id="g" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M40 0L0 0 0 40" fill="none" stroke="#4050a0" strokeWidth="0.5" />
           </pattern>
         </defs>
-        <rect width="100%" height="100%" fill="url(#grid2)" />
+        <rect width="100%" height="100%" fill="url(#g)" />
       </svg>
 
-      <div style={{ maxWidth: "620px", width: "100%", position: "relative" }}>
+      <div style={{ maxWidth: 640, width: "100%", position: "relative" }}>
         {/* Symbol */}
         <div style={{
-          textAlign: "center",
-          fontSize: "48px",
-          marginBottom: "32px",
-          opacity: phase >= 1 ? 1 : 0,
-          transition: "opacity 1.2s ease",
-          filter: "drop-shadow(0 0 20px rgba(160,100,255,0.6))",
+          textAlign: "center", fontSize: 40, marginBottom: 28,
+          opacity: phase >= 1 ? 1 : 0, transition: "opacity 1.2s ease",
+          color: "#6060a0",
+          filter: "drop-shadow(0 0 12px rgba(100,80,180,0.5))",
         }}>
           ✦
         </div>
 
-        {/* Question block */}
-        <div style={{
-          opacity: phase >= 2 ? 1 : 0,
-          transition: "opacity 1.2s ease",
-          marginBottom: "40px",
-        }}>
+        {/* Question */}
+        <div style={{ opacity: phase >= 2 ? 1 : 0, transition: "opacity 1.2s ease", marginBottom: 36 }}>
           <p style={{
-            fontFamily: "'Courier New', Courier, monospace",
-            color: "#6060a0",
-            fontSize: "0.7rem",
-            letterSpacing: "0.25em",
-            textTransform: "uppercase",
-            marginBottom: "16px",
-            textAlign: "center",
+            color: "#404060", fontSize: "0.65rem", letterSpacing: "0.28em",
+            textTransform: "uppercase", marginBottom: 14, textAlign: "center",
           }}>
-            Финальный вопрос
+            финальный вопрос архива
           </p>
           <p style={{
-            fontFamily: "'Courier New', Courier, monospace",
-            color: "#c8c8e0",
-            fontSize: "clamp(0.95rem, 2vw, 1.15rem)",
-            lineHeight: "1.8",
-            textAlign: "center",
-            letterSpacing: "0.05em",
+            color: "#b8b8d8", fontSize: "clamp(0.9rem, 2vw, 1.05rem)",
+            lineHeight: 1.9, textAlign: "center", letterSpacing: "0.05em",
           }}>
-            Ты держал в руках символ, который видели тысячи людей — и каждый видел что-то своё.
-            <br /><br />
-            <span style={{ color: "#a080d8" }}>
-              Где находится смысл символа?
-            </span>
+            Один и тот же знак. Тысяча разных значений.
+            <br />
+            <span style={{ color: "#8870c8" }}>Где живёт смысл символа?</span>
           </p>
         </div>
 
         {/* Choices */}
         {!choice && (
           <div style={{
-            opacity: phase >= 3 ? 1 : 0,
-            transition: "opacity 1.2s ease",
-            display: "flex",
-            flexDirection: "column",
-            gap: "12px",
+            opacity: phase >= 3 ? 1 : 0, transition: "opacity 1.2s ease",
+            display: "flex", flexDirection: "column", gap: 8,
           }}>
-            {[
-              { key: "a", text: "В самом символе — в его изначальном значении" },
-              { key: "b", text: "В том, кто смотрит — каждый создаёт смысл заново" },
-              { key: "c", text: "Между символом и наблюдателем — в пространстве встречи" },
-              { key: "d", text: "Не знаю. Вопрос важнее любого ответа" },
-            ].map(opt => (
-              <button
-                key={opt.key}
-                onClick={() => handleChoice(opt.key)}
-                style={{
-                  fontFamily: "'Courier New', Courier, monospace",
-                  background: "rgba(20,20,35,0.8)",
-                  border: "1px solid rgba(100,80,160,0.3)",
-                  color: "#9090c0",
-                  padding: "14px 20px",
-                  fontSize: "0.85rem",
-                  letterSpacing: "0.08em",
-                  textAlign: "left",
-                  cursor: "pointer",
-                  transition: "all 0.2s ease",
-                  lineHeight: "1.5",
-                }}
-                onMouseEnter={e => {
-                  const el = e.currentTarget;
-                  el.style.borderColor = "rgba(160,100,255,0.7)";
-                  el.style.color = "#c8b8e8";
-                  el.style.background = "rgba(40,30,60,0.9)";
-                }}
-                onMouseLeave={e => {
-                  const el = e.currentTarget;
-                  el.style.borderColor = "rgba(100,80,160,0.3)";
-                  el.style.color = "#9090c0";
-                  el.style.background = "rgba(20,20,35,0.8)";
-                }}
-              >
-                {opt.text}
-              </button>
-            ))}
-          </div>
-        )}
+            {CHOICES.map((opt, i) => {
+              const isSelected = i === selectedIdx;
+              return (
+                <button
+                  key={opt.key}
+                  onClick={() => confirmChoice(opt.key)}
+                  onMouseEnter={() => { setSelectedIdx(i); setInputMode("kb"); }}
+                  style={{
+                    fontFamily: "'Courier New', Courier, monospace",
+                    background: isSelected ? "rgba(40,30,65,0.9)" : "rgba(14,14,26,0.8)",
+                    border: `1px solid ${isSelected ? "rgba(140,100,220,0.55)" : "rgba(60,50,110,0.25)"}`,
+                    color: isSelected ? "#c0a8e8" : "#706898",
+                    padding: "13px 18px",
+                    fontSize: "0.84rem", letterSpacing: "0.06em",
+                    textAlign: "left", cursor: "pointer",
+                    transition: "all 0.15s ease",
+                    outline: "none",
+                  }}
+                >
+                  {isSelected && <span style={{ color: "#7850c0", marginRight: 8 }}>›</span>}
+                  {opt.text}
+                </button>
+              );
+            })}
 
-        {/* Response to choice */}
-        {choice && (
-          <div style={{
-            opacity: 1,
-            animation: "fadeIn 1s ease",
-            border: `1px solid ${endings[choice].color}30`,
-            padding: "24px",
-            background: "rgba(10,10,20,0.8)",
-          }}>
             <p style={{
-              fontFamily: "'Courier New', Courier, monospace",
-              color: endings[choice].color,
-              fontSize: "0.85rem",
-              lineHeight: "1.9",
-              whiteSpace: "pre-line",
-              letterSpacing: "0.04em",
+              color: "#252545", fontSize: "0.62rem", letterSpacing: "0.18em",
+              textAlign: "center", marginTop: 4,
             }}>
-              {endings[choice].text}
+              {navHint}
             </p>
           </div>
         )}
 
-        {/* Restart */}
-        {showEnd && (
+        {/* Ending */}
+        {showEnding && ending && (
           <div style={{
-            marginTop: "40px",
-            textAlign: "center",
-            animation: "fadeIn 1s ease",
+            border: `1px solid ${ending.color}28`,
+            padding: "22px 24px",
+            background: "rgba(8,8,16,0.85)",
+            animation: "fadeUp 0.8s ease",
           }}>
-            <p style={{
-              fontFamily: "'Courier New', Courier, monospace",
-              color: "#404060",
-              fontSize: "0.7rem",
-              letterSpacing: "0.2em",
-              marginBottom: "20px",
-            }}>
+            {ending.lines.map((line, i) => (
+              <p key={i} style={{
+                color: i === ending.lines.length - 1 ? "#505068" : ending.color,
+                fontSize: "0.86rem", lineHeight: 1.9,
+                letterSpacing: "0.04em", marginBottom: i < ending.lines.length - 1 ? 12 : 0,
+              }}>
+                {line}
+              </p>
+            ))}
+          </div>
+        )}
+
+        {/* Restart */}
+        {showRestart && (
+          <div style={{ marginTop: 32, textAlign: "center", animation: "fadeUp 0.8s ease" }}>
+            <p style={{ color: "#252540", fontSize: "0.65rem", letterSpacing: "0.22em", marginBottom: 16 }}>
               — конец —
             </p>
             <button
@@ -204,34 +277,31 @@ export default function FinalScreen({ onRestart }: FinalScreenProps) {
               style={{
                 fontFamily: "'Courier New', Courier, monospace",
                 background: "transparent",
-                border: "1px solid rgba(100,80,160,0.3)",
-                color: "#605080",
-                padding: "10px 30px",
-                fontSize: "0.75rem",
-                letterSpacing: "0.2em",
-                textTransform: "uppercase",
-                cursor: "pointer",
-                transition: "all 0.3s ease",
+                border: "1px solid rgba(80,60,140,0.28)",
+                color: "#504070", padding: "9px 28px",
+                fontSize: "0.7rem", letterSpacing: "0.22em",
+                textTransform: "uppercase", cursor: "pointer",
+                transition: "all 0.25s ease",
               }}
               onMouseEnter={e => {
-                (e.currentTarget).style.borderColor = "rgba(160,100,255,0.5)";
-                (e.currentTarget).style.color = "#a080c0";
+                e.currentTarget.style.borderColor = "rgba(140,100,220,0.5)";
+                e.currentTarget.style.color = "#9070c0";
               }}
               onMouseLeave={e => {
-                (e.currentTarget).style.borderColor = "rgba(100,80,160,0.3)";
-                (e.currentTarget).style.color = "#605080";
+                e.currentTarget.style.borderColor = "rgba(80,60,140,0.28)";
+                e.currentTarget.style.color = "#504070";
               }}
             >
-              Начать заново
+              {interactHint} начать заново
             </button>
           </div>
         )}
       </div>
 
       <style>{`
-        @keyframes fadeIn {
-          from { opacity: 0; transform: translateY(10px); }
-          to { opacity: 1; transform: translateY(0); }
+        @keyframes fadeUp {
+          from { opacity:0; transform:translateY(10px); }
+          to   { opacity:1; transform:translateY(0); }
         }
       `}</style>
     </div>
