@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pollGamepad } from "../game/gamepadUtil";
+import { initAudio, startAmbient } from "../game/audioEngine";
 
 interface TitleScreenProps {
   onStart: () => void;
@@ -23,9 +24,19 @@ export default function TitleScreen({ onStart }: TitleScreenProps) {
   const showButtonRef = useRef(false);
   const onStartRef = useRef(onStart);
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const audioReadyRef = useRef(false);
 
   useEffect(() => { onStartRef.current = onStart; }, [onStart]);
   useEffect(() => { showButtonRef.current = showButton; }, [showButton]);
+
+  // Init audio + ambient on first user interaction
+  const activateAudio = useCallback(() => {
+    if (!audioReadyRef.current) {
+      audioReadyRef.current = true;
+      initAudio();
+      startAmbient();
+    }
+  }, []);
 
   // Skip intro and immediately reveal button
   const skipToButton = useCallback(() => {
@@ -48,14 +59,12 @@ export default function TitleScreen({ onStart }: TitleScreenProps) {
     return () => timers.forEach(clearTimeout);
   }, []);
 
-  // Keyboard: any key skips intro; Enter/Space starts when button is ready
+  // Keyboard: any key → skip intro or start
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      // Ignore modifier-only presses
       if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) return;
-
       setInputMode("kb");
-
+      activateAudio();
       if (showButtonRef.current) {
         onStartRef.current();
       } else {
@@ -64,17 +73,18 @@ export default function TitleScreen({ onStart }: TitleScreenProps) {
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [skipToButton]);
+  }, [skipToButton, activateAudio]);
 
-  // Click anywhere on the screen (but not the button itself — button handles its own click)
+  // Click anywhere on the screen
   const handleScreenClick = useCallback(() => {
     setInputMode("kb");
+    activateAudio();
     if (showButtonRef.current) {
       onStartRef.current();
     } else {
       skipToButton();
     }
-  }, [skipToButton]);
+  }, [skipToButton, activateAudio]);
 
   // Gamepad RAF loop
   useEffect(() => {
@@ -85,6 +95,7 @@ export default function TitleScreen({ onStart }: TitleScreenProps) {
           setInputMode("gp");
         }
         if (gp.justAction) {
+          activateAudio();
           if (showButtonRef.current) {
             onStartRef.current();
             return;
@@ -97,7 +108,7 @@ export default function TitleScreen({ onStart }: TitleScreenProps) {
     };
     rafRef.current = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafRef.current);
-  }, [skipToButton]);
+  }, [skipToButton, activateAudio]);
 
   return (
     <div
@@ -127,6 +138,96 @@ export default function TitleScreen({ onStart }: TitleScreenProps) {
           </pattern>
         </defs>
         <rect width="100%" height="100%" fill="url(#g)" />
+      </svg>
+
+      {/* Historical archival ornament — bottom-right corner
+          A neutral geometric mandala referencing ancient manuscript traditions:
+          concentric circles with radial divisions — found universally across
+          cultures as a symbol of cosmic order and knowledge.
+          Used here as archival decor only, very faint. */}
+      <svg
+        viewBox="0 0 200 200"
+        style={{
+          position: "absolute",
+          bottom: -30,
+          right: -30,
+          width: 260,
+          height: 260,
+          opacity: 0.045,
+          pointerEvents: "none",
+        }}
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        {/* Outer ring with tick marks */}
+        <circle cx="100" cy="100" r="90" fill="none" stroke="#a080d0" strokeWidth="0.8" />
+        <circle cx="100" cy="100" r="72" fill="none" stroke="#a080d0" strokeWidth="0.5" />
+        <circle cx="100" cy="100" r="54" fill="none" stroke="#a080d0" strokeWidth="0.5" />
+        <circle cx="100" cy="100" r="36" fill="none" stroke="#a080d0" strokeWidth="0.5" />
+        <circle cx="100" cy="100" r="18" fill="none" stroke="#a080d0" strokeWidth="0.5" />
+        {/* 12 radial divisions */}
+        {Array.from({ length: 12 }, (_, i) => {
+          const a = (i * 30 * Math.PI) / 180;
+          const x1 = 100 + Math.cos(a) * 18;
+          const y1 = 100 + Math.sin(a) * 18;
+          const x2 = 100 + Math.cos(a) * 90;
+          const y2 = 100 + Math.sin(a) * 90;
+          return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#a080d0" strokeWidth="0.4" />;
+        })}
+        {/* Small tick marks on outer ring */}
+        {Array.from({ length: 36 }, (_, i) => {
+          const a = (i * 10 * Math.PI) / 180;
+          const r1 = i % 3 === 0 ? 82 : 86;
+          const x1 = 100 + Math.cos(a) * r1;
+          const y1 = 100 + Math.sin(a) * r1;
+          const x2 = 100 + Math.cos(a) * 90;
+          const y2 = 100 + Math.sin(a) * 90;
+          return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#a080d0" strokeWidth="0.5" />;
+        })}
+        {/* Inner geometric star */}
+        {Array.from({ length: 6 }, (_, i) => {
+          const a = (i * 60 * Math.PI) / 180;
+          const a2 = ((i * 60 + 30) * Math.PI) / 180;
+          return (
+            <line key={i}
+              x1={100 + Math.cos(a) * 36} y1={100 + Math.sin(a) * 36}
+              x2={100 + Math.cos(a2 + Math.PI) * 36} y2={100 + Math.sin(a2 + Math.PI) * 36}
+              stroke="#a080d0" strokeWidth="0.5"
+            />
+          );
+        })}
+        {/* Small center point */}
+        <circle cx="100" cy="100" r="2" fill="#a080d0" />
+      </svg>
+
+      {/* Second, smaller ornament — top-left, different rotation */}
+      <svg
+        viewBox="0 0 120 120"
+        style={{
+          position: "absolute",
+          top: -20,
+          left: -20,
+          width: 160,
+          height: 160,
+          opacity: 0.03,
+          pointerEvents: "none",
+          transform: "rotate(15deg)",
+        }}
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <circle cx="60" cy="60" r="55" fill="none" stroke="#8070c0" strokeWidth="0.8" />
+        <circle cx="60" cy="60" r="40" fill="none" stroke="#8070c0" strokeWidth="0.5" />
+        <circle cx="60" cy="60" r="25" fill="none" stroke="#8070c0" strokeWidth="0.5" />
+        {Array.from({ length: 8 }, (_, i) => {
+          const a = (i * 45 * Math.PI) / 180;
+          return (
+            <line key={i}
+              x1={60 + Math.cos(a) * 25} y1={60 + Math.sin(a) * 25}
+              x2={60 + Math.cos(a) * 55} y2={60 + Math.sin(a) * 55}
+              stroke="#8070c0" strokeWidth="0.4"
+            />
+          );
+        })}
+        <circle cx="60" cy="60" r="1.5" fill="#8070c0" />
       </svg>
 
       {/* Animated horizontal rule */}
@@ -210,7 +311,7 @@ export default function TitleScreen({ onStart }: TitleScreenProps) {
 
       {/* Start button */}
       <button
-        onClick={e => { e.stopPropagation(); onStart(); }}
+        onClick={e => { e.stopPropagation(); activateAudio(); onStart(); }}
         style={{
           marginTop: "52px",
           fontFamily: "'Courier New', Courier, monospace",
@@ -242,7 +343,7 @@ export default function TitleScreen({ onStart }: TitleScreenProps) {
         {inputMode === "gp" ? "(A) · Войти в архив" : "Войти в архив"}
       </button>
 
-      {/* Skip hint — shown while intro plays */}
+      {/* Skip hint — during intro */}
       <div style={{
         position: "absolute",
         bottom: "28px",
@@ -255,10 +356,10 @@ export default function TitleScreen({ onStart }: TitleScreenProps) {
         pointerEvents: "none",
         userSelect: "none",
       }}>
-        {inputMode === "gp" ? "(A) — пропустить" : "Нажмите любую клавишу или кликните — пропустить"}
+        {inputMode === "gp" ? "(A) — пропустить" : "Любая клавиша или клик — пропустить"}
       </div>
 
-      {/* Controls hint — shown after button appears */}
+      {/* Controls hint — after button appears */}
       <div style={{
         position: "absolute",
         bottom: "28px",

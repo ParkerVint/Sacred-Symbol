@@ -8,6 +8,7 @@ import {
   DIALOGUES, LAYER_NAMES, LAYER_COLORS, ITEM_HINTS,
 } from "../game/content";
 import { pollGamepad } from "../game/gamepadUtil";
+import { startAmbient, playSFX } from "../game/audioEngine";
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -16,7 +17,10 @@ const tileCenter = (t: number) => t * TILE_SIZE + TILE_SIZE / 2;
 
 const MAP_PX_W = MAP_W * TILE_SIZE;
 const MAP_PX_H = MAP_H * TILE_SIZE;
-const MOVE_COOLDOWN = 140; // ms between moves
+const MOVE_COOLDOWN = 140;
+
+// ── types ─────────────────────────────────────────────────────────────────────
+interface Ripple { wx: number; wy: number; r: number; maxR: number; alpha: number; col: string }
 
 // ── initial state ─────────────────────────────────────────────────────────────
 function initState(): GameState {
@@ -37,6 +41,20 @@ function isVisible(item: (typeof ITEMS)[0], state: GameState): boolean {
   if (item.visibleInLayer === "synthesis") return state.collectedInsights.size === 3;
   return item.visibleInLayer === state.activeLayer;
 }
+
+// ── Flash messages per item type ──────────────────────────────────────────────
+const COLLECT_FLASH: Record<string, string> = {
+  archive_note:   "Запись прочитана",
+  layer_hint:     "Три слоя восприятия",
+  voice:          "Голос услышан",
+  consequence:    "Свидетельство задокументировано",
+  synthesis_note: "Три голоса слышны одновременно",
+};
+const INSIGHT_FLASH: Record<number, string> = {
+  0: "◈  Озарение Формы получено",
+  1: "◈  Озарение Значения получено",
+  2: "◈  Озарение Наследия получено",
+};
 
 // ── DialogBox component ───────────────────────────────────────────────────────
 function DialogBox({
@@ -101,7 +119,7 @@ function HUD({
 
   return (
     <>
-      {/* Layer indicator — top centre */}
+      {/* Layer indicator */}
       <div style={{
         position: "absolute", top: 14, left: "50%",
         transform: "translateX(-50%)",
@@ -115,7 +133,7 @@ function HUD({
         <span style={{ color: "#252545", marginLeft: 10 }}>{tabHint}</span>
       </div>
 
-      {/* Insights — top left */}
+      {/* Insights tracker */}
       <div style={{
         position: "absolute", top: 14, left: 18,
         fontFamily: "'Courier New', Courier, monospace",
@@ -129,9 +147,9 @@ function HUD({
         <span style={{ color: state.collectedInsights.has(2) ? LAYER_COLORS[2].accent : "#252540" }}>∿ Наследие</span>
       </div>
 
-      {/* Flash message — below layer indicator */}
+      {/* Flash message */}
       {flashMsg && (
-        <div style={{
+        <div key={flashMsg} style={{
           position: "absolute", top: 42, left: "50%",
           transform: "translateX(-50%)",
           fontFamily: "'Courier New', Courier, monospace",
@@ -143,7 +161,7 @@ function HUD({
         </div>
       )}
 
-      {/* Nearby item hint — above dialogue area */}
+      {/* Nearby hint */}
       {nearbyHint && (
         <div style={{
           position: "absolute", bottom: 96, left: "50%",
@@ -157,7 +175,7 @@ function HUD({
         </div>
       )}
 
-      {/* Controls — bottom right */}
+      {/* Controls */}
       <div style={{
         position: "absolute", bottom: 14, right: 18,
         fontFamily: "'Courier New', Courier, monospace",
@@ -197,6 +215,12 @@ export default function GameScreen({ onFinish }: Props) {
   const [inputMode, setInputMode] = useState<"kb" | "gp">("kb");
 
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flashKeyRef = useRef(0); // force re-key for same message
+
+  // Visual effects
+  const ripplesRef = useRef<Ripple[]>([]);
+  const doorFlashRef = useRef(0); // 0..1, decays each frame
+  const synthFloorAlphaRef = useRef(0); // fades in when door opens
 
   const playerRef = useRef({
     tx: PLAYER_START.tx, ty: PLAYER_START.ty,
@@ -212,15 +236,41 @@ export default function GameScreen({ onFinish }: Props) {
   const rafRef = useRef(0);
   const inputModeRef = useRef<"kb" | "gp">("kb");
 
-  // Keep stateRef in sync
+  // Keep refs in sync
   useEffect(() => { stateRef.current = uiState; }, [uiState]);
   useEffect(() => { inputModeRef.current = inputMode; }, [inputMode]);
 
+  // Start ambient when game begins
+  useEffect(() => { startAmbient(); }, []);
+
   // ── flash helper ──────────────────────────────────────────────────────────
   const showFlash = useCallback((msg: string) => {
+    flashKeyRef.current++;
+    setFlashMsg(`${msg}\u200b`.repeat(flashKeyRef.current % 2 === 0 ? 1 : 1).trimEnd() || msg);
     setFlashMsg(msg);
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
     flashTimerRef.current = setTimeout(() => setFlashMsg(null), 2800);
+  }, []);
+
+  // ── spawn ripple at tile position ─────────────────────────────────────────
+  const spawnRipple = useCallback((tx: number, ty: number, col: string) => {
+    ripplesRef.current.push({
+      wx: tileCenter(tx),
+      wy: tileCenter(ty),
+      r: 4,
+      maxR: TILE_SIZE * 4,
+      alpha: 1,
+      col,
+    });
+    // Extra wide ripple for insight
+    ripplesRef.current.push({
+      wx: tileCenter(tx),
+      wy: tileCenter(ty),
+      r: 4,
+      maxR: TILE_SIZE * 6.5,
+      alpha: 0.6,
+      col,
+    });
   }, []);
 
   // ── nearby item ───────────────────────────────────────────────────────────
@@ -243,6 +293,7 @@ export default function GameScreen({ onFinish }: Props) {
   }, []);
 
   const advanceDialogue = useCallback(() => {
+    playSFX('page');
     setUiState(s => {
       if (!s.activeDialogue) return s;
       const d = DIALOGUES[s.activeDialogue.key];
@@ -250,7 +301,6 @@ export default function GameScreen({ onFinish }: Props) {
       if (s.activeDialogue.pageIndex < d.pages.length - 1) {
         return { ...s, activeDialogue: { ...s.activeDialogue, pageIndex: s.activeDialogue.pageIndex + 1 } };
       }
-      // Last page → close
       const cb = s.activeDialogue.onClose;
       if (cb) setTimeout(cb, 0);
       return { ...s, activeDialogue: null };
@@ -271,6 +321,7 @@ export default function GameScreen({ onFinish }: Props) {
     setUiState(s => {
       if (s.activeDialogue) return s;
       const next = ((s.activeLayer + dir + 3) % 3) as Layer;
+      playSFX('layer');
       showFlash(LAYER_NAMES[next]);
       return { ...s, activeLayer: next };
     });
@@ -280,7 +331,6 @@ export default function GameScreen({ onFinish }: Props) {
   const handleInteract = useCallback(() => {
     const state = stateRef.current;
 
-    // Advance/close dialogue
     if (state.activeDialogue) {
       advanceDialogue();
       return;
@@ -289,6 +339,8 @@ export default function GameScreen({ onFinish }: Props) {
     const item = getNearbyItem();
     if (!item) return;
 
+    playSFX('interact');
+
     const mark = (id: string) =>
       setUiState(s => ({ ...s, collectedIds: new Set([...s.collectedIds, id]) }));
 
@@ -296,26 +348,41 @@ export default function GameScreen({ onFinish }: Props) {
         item.type === "voice" || item.type === "consequence" ||
         item.type === "synthesis_note") {
       mark(item.id);
-      openDialogue(item.id);
+      // Show specific feedback flash
+      const flashKey = item.type === "archive_note" || item.type === "layer_hint"
+        ? "archive_note"
+        : item.type;
+      showFlash(COLLECT_FLASH[flashKey] ?? "Прочитано");
+      openDialogue(item.id, () => { playSFX('collect'); });
     }
 
     if (item.type === "insight" && !state.collectedInsights.has(item.insightLayer!)) {
       mark(item.id);
       const layer = item.insightLayer!;
       openDialogue(item.id, () => {
+        playSFX('insight');
+        spawnRipple(item.tx, item.ty, LAYER_COLORS[layer].accent);
         setUiState(s => {
           const ni = new Set(s.collectedInsights);
           ni.add(layer);
-          return { ...s, collectedInsights: ni, doorOpen: ni.size === 3 };
+          const allDone = ni.size === 3;
+          if (allDone) {
+            doorFlashRef.current = 1;
+            synthFloorAlphaRef.current = 0;
+            playSFX('door_open');
+            setTimeout(() => showFlash("Дверь в Камеру Синтеза открылась"), 1200);
+          } else {
+            showFlash(INSIGHT_FLASH[layer] ?? "Озарение получено");
+          }
+          return { ...s, collectedInsights: ni, doorOpen: allDone };
         });
-        if (layer === 2) showFlash("Дверь в Камеру Синтеза открылась");
       });
     }
 
     if (item.type === "final_door") {
       openDialogue("final_door", () => onFinish());
     }
-  }, [advanceDialogue, getNearbyItem, openDialogue, onFinish, showFlash]);
+  }, [advanceDialogue, getNearbyItem, openDialogue, onFinish, showFlash, spawnRipple]);
 
   // Keep callbacks in refs for RAF loop
   const handleInteractRef = useRef(handleInteract);
@@ -377,7 +444,6 @@ export default function GameScreen({ onFinish }: Props) {
           ctx.lineWidth = 0.5;
           ctx.strokeRect(sx + 0.5, sy + 0.5, TILE_SIZE - 1, TILE_SIZE - 1);
         } else if (tile === 2) {
-          // Locked door
           ctx.fillStyle = "#120808";
           ctx.fillRect(sx, sy, TILE_SIZE, TILE_SIZE);
           const p = 0.5 + 0.5 * Math.sin(t * 0.003);
@@ -398,6 +464,66 @@ export default function GameScreen({ onFinish }: Props) {
     // Layer tint overlay
     ctx.fillStyle = lc.tint;
     ctx.fillRect(0, 0, cw, ch);
+
+    // Synthesis Chamber floor mandala — historical archival ornament
+    // Appears when all insights are collected. Geometric pattern universal
+    // across ancient manuscript traditions: concentric circles with radial divisions.
+    if (state.doorOpen) {
+      synthFloorAlphaRef.current = Math.min(1, synthFloorAlphaRef.current + 0.003);
+      const synthCX = 12 * TILE_SIZE + TILE_SIZE / 2 - camX;
+      const synthCY = 19 * TILE_SIZE + TILE_SIZE / 2 - camY;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 0.0014);
+      const alpha = synthFloorAlphaRef.current * (0.06 + pulse * 0.035);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = '#c8b860';
+      ctx.lineWidth = 0.7;
+
+      // Concentric rings
+      [28, 56, 84, 112, 140].forEach(r => {
+        ctx.beginPath();
+        ctx.arc(synthCX, synthCY, r, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+      // 12 radial lines
+      for (let i = 0; i < 12; i++) {
+        const a = (i * 30 * Math.PI) / 180;
+        ctx.beginPath();
+        ctx.moveTo(synthCX + Math.cos(a) * 28, synthCY + Math.sin(a) * 28);
+        ctx.lineTo(synthCX + Math.cos(a) * 140, synthCY + Math.sin(a) * 140);
+        ctx.stroke();
+      }
+      // Tick marks on outermost ring
+      for (let i = 0; i < 36; i++) {
+        const a = (i * 10 * Math.PI) / 180;
+        const r1 = i % 3 === 0 ? 128 : 133;
+        ctx.beginPath();
+        ctx.moveTo(synthCX + Math.cos(a) * r1, synthCY + Math.sin(a) * r1);
+        ctx.lineTo(synthCX + Math.cos(a) * 140, synthCY + Math.sin(a) * 140);
+        ctx.stroke();
+      }
+      // Inner six-pointed star (geometric — not symbolic)
+      for (let i = 0; i < 6; i++) {
+        const a1 = (i * 60 * Math.PI) / 180;
+        const a2 = ((i * 60 + 180) * Math.PI) / 180;
+        ctx.beginPath();
+        ctx.moveTo(synthCX + Math.cos(a1) * 56, synthCY + Math.sin(a1) * 56);
+        ctx.lineTo(synthCX + Math.cos(a2) * 56, synthCY + Math.sin(a2) * 56);
+        ctx.stroke();
+      }
+      // Rotating inner marker (very slow)
+      const spin = t * 0.00025;
+      ctx.globalAlpha = alpha * 0.6;
+      for (let i = 0; i < 4; i++) {
+        const a = spin + (i * 90 * Math.PI) / 180;
+        ctx.beginPath();
+        ctx.moveTo(synthCX + Math.cos(a) * 20, synthCY + Math.sin(a) * 20);
+        ctx.lineTo(synthCX + Math.cos(a) * 28, synthCY + Math.sin(a) * 28);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // Chamber decorations
     ctx.save();
@@ -437,14 +563,23 @@ export default function GameScreen({ onFinish }: Props) {
       ctx.save();
 
       if (item.type === "archive_note" || item.type === "layer_hint") {
-        if (collected) { ctx.globalAlpha = 0.25; }
+        if (collected) { ctx.globalAlpha = 0.22; }
         const col = item.type === "layer_hint" ? LAYER_COLORS[0].accent : "#c09028";
         ctx.shadowColor = col;
-        ctx.shadowBlur = 10 + pulse * 8;
+        ctx.shadowBlur = collected ? 4 : (10 + pulse * 8);
         ctx.fillStyle = col;
         ctx.font = "13px monospace";
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillText("✉", sx, sy);
+        ctx.fillText(collected ? "✉" : "✉", sx, sy);
+        if (!collected) {
+          // Unread glow ring
+          ctx.globalAlpha = pulse * 0.4;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 14 + pulse * 4, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       }
 
       if ((item.type === "voice" || item.type === "consequence") && !collected) {
@@ -456,6 +591,13 @@ export default function GameScreen({ onFinish }: Props) {
         ctx.font = "16px monospace";
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(item.type === "voice" ? "◉" : "∿", sx, sy);
+        // Pulse ring
+        ctx.globalAlpha = pulse * 0.3;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 16 + pulse * 6, 0, Math.PI * 2);
+        ctx.stroke();
       }
 
       if (item.type === "insight" && !insightDone) {
@@ -469,6 +611,13 @@ export default function GameScreen({ onFinish }: Props) {
         ctx.font = "18px monospace";
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText("◈", 0, 0);
+        ctx.rotate(-spin * 2);
+        ctx.globalAlpha = 0.3 + pulse * 0.2;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(0, 0, 20 + pulse * 8, 0, Math.PI * 2);
+        ctx.stroke();
       }
 
       if (item.type === "synthesis_note" && !collected) {
@@ -487,8 +636,34 @@ export default function GameScreen({ onFinish }: Props) {
         ctx.font = "22px monospace";
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText("◈", sx, sy);
+        // Outer ring
+        ctx.globalAlpha = 0.3 + pulse * 0.3;
+        ctx.strokeStyle = "#e8e0c0";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 26 + pulse * 6, 0, Math.PI * 2);
+        ctx.stroke();
       }
 
+      ctx.restore();
+    }
+
+    // Ripple effects (insight collection / discoveries)
+    ripplesRef.current = ripplesRef.current.filter(r => r.alpha > 0.005);
+    for (const rip of ripplesRef.current) {
+      rip.r += 1.8;
+      rip.alpha = (1 - rip.r / rip.maxR) * (rip.r < 10 ? rip.r / 10 : 1);
+      const rx = rip.wx - camX;
+      const ry = rip.wy - camY;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, rip.alpha * 0.65);
+      ctx.strokeStyle = rip.col;
+      ctx.lineWidth = 1.5;
+      ctx.shadowColor = rip.col;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.arc(rx, ry, rip.r, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -509,6 +684,17 @@ export default function GameScreen({ onFinish }: Props) {
     ctx.fillStyle = "#9898c8";
     ctx.fill();
     ctx.restore();
+
+    // Door open flash overlay
+    if (doorFlashRef.current > 0) {
+      doorFlashRef.current = Math.max(0, doorFlashRef.current - 0.008);
+      const fv = doorFlashRef.current;
+      ctx.save();
+      ctx.globalAlpha = fv * fv * 0.45;
+      ctx.fillStyle = "#c0a8ff";
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.restore();
+    }
 
     // Vignette
     const vig = ctx.createRadialGradient(cw / 2, ch / 2, cw * 0.25, cw / 2, ch / 2, cw * 0.72);
@@ -537,13 +723,13 @@ export default function GameScreen({ onFinish }: Props) {
         if (inputModeRef.current !== "gp") setInputMode("gp");
       }
 
-      // Gamepad: layer switch
+      // Gamepad layer switch
       if (!state.activeDialogue) {
         if (gp.justLayerNext) switchLayerRef.current(1);
         if (gp.justLayerPrev) switchLayerRef.current(-1);
       }
 
-      // Gamepad / keyboard: interact
+      // Gamepad interact
       if (gp.justAction) handleInteractRef.current();
 
       // Movement
@@ -553,9 +739,7 @@ export default function GameScreen({ onFinish }: Props) {
           const keys = keysRef.current;
           let dx = 0, dy = 0;
 
-          if (gp.connected) {
-            dx = gp.moveX; dy = gp.moveY;
-          }
+          if (gp.connected) { dx = gp.moveX; dy = gp.moveY; }
           if (dx === 0 && dy === 0) {
             if (keys.has("ArrowLeft") || keys.has("a"))  dx = -1;
             else if (keys.has("ArrowRight") || keys.has("d")) dx = 1;
@@ -641,7 +825,10 @@ export default function GameScreen({ onFinish }: Props) {
           to   { opacity:1; transform:translateX(-50%) translateY(0); }
         }
         @keyframes hintIn { from { opacity:0; } to { opacity:1; } }
-        @keyframes flashIn { from { opacity:0; transform:translateX(-50%) translateY(-4px); } to { opacity:1; transform:translateX(-50%) translateY(0); } }
+        @keyframes flashIn {
+          from { opacity:0; transform:translateX(-50%) translateY(-6px); }
+          to   { opacity:1; transform:translateX(-50%) translateY(0); }
+        }
       `}</style>
     </div>
   );

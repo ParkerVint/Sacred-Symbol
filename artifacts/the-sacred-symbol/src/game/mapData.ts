@@ -88,20 +88,39 @@ export const ROOM_LABELS: { tx: number; ty: number; text: string }[] = [
 
 // Decorative wall glyphs per chamber (drawn near walls in each room)
 export const CHAMBER_DECOR: { tx: number; ty: number; sym: string; layer: Layer | 'all' }[] = [
-  // Form Chamber — geometric patterns
-  { tx: 6,  ty: 1, sym: '○', layer: 0 },
-  { tx: 10, ty: 3, sym: '△', layer: 0 },
-  { tx: 14, ty: 1, sym: '◇', layer: 0 },
-  { tx: 18, ty: 3, sym: '⬡', layer: 0 },
-  // Voices Chamber — human marks
-  { tx: 1,  ty: 6, sym: '◉', layer: 1 },
-  { tx: 6,  ty: 9, sym: '☽', layer: 1 },
-  { tx: 1,  ty: 9, sym: '✧', layer: 1 },
-  // Consequences Chamber — time marks
-  { tx: 18, ty: 6, sym: '∿', layer: 2 },
-  { tx: 25, ty: 9, sym: '≋', layer: 2 },
-  { tx: 18, ty: 9, sym: '⊗', layer: 2 },
-  // Central Hall — neutral, all layers
+  // Form Chamber — geometric patterns (pure structure, no meaning)
+  { tx: 6,  ty: 1,  sym: '○', layer: 0 },
+  { tx: 10, ty: 3,  sym: '△', layer: 0 },
+  { tx: 14, ty: 1,  sym: '◇', layer: 0 },
+  { tx: 18, ty: 3,  sym: '⬡', layer: 0 },
+  { tx: 8,  ty: 3,  sym: '□', layer: 0 },
+  { tx: 16, ty: 3,  sym: '⊿', layer: 0 },
+
+  // Voices Chamber — human marks and presence
+  { tx: 1,  ty: 6,  sym: '◉', layer: 1 },
+  { tx: 6,  ty: 9,  sym: '☽', layer: 1 },
+  { tx: 1,  ty: 9,  sym: '✧', layer: 1 },
+  { tx: 5,  ty: 6,  sym: '⌘', layer: 1 },
+  { tx: 2,  ty: 8,  sym: '☀', layer: 1 },
+
+  // Consequences Chamber — time and weight
+  { tx: 18, ty: 6,  sym: '∿', layer: 2 },
+  { tx: 25, ty: 9,  sym: '≋', layer: 2 },
+  { tx: 18, ty: 9,  sym: '⊗', layer: 2 },
+  { tx: 25, ty: 6,  sym: '↯', layer: 2 },
+  { tx: 23, ty: 9,  sym: '⊘', layer: 2 },
+
+  // Central Hall — archival, all layers
   { tx: 6,  ty: 10, sym: '—', layer: 'all' },
   { tx: 22, ty: 13, sym: '—', layer: 'all' },
+  { tx: 6,  ty: 13, sym: '·', layer: 'all' },
+  { tx: 22, ty: 10, sym: '·', layer: 'all' },
+
+  // Synthesis Chamber — archival marks (visible when chamber opens)
+  { tx: 7,  ty: 18, sym: '⊕', layer: 'all' },
+  { tx: 17, ty: 18, sym: '⊕', layer: 'all' },
+  { tx: 7,  ty: 20, sym: '⊕', layer: 'all' },
+  { tx: 17, ty: 20, sym: '⊕', layer: 'all' },
+  { tx: 9,  ty: 18, sym: '·', layer: 'all' },
+  { tx: 15, ty: 20, sym: '·', layer: 'all' },
 ];
