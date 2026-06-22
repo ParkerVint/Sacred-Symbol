@@ -123,7 +123,7 @@ export default function TitleScreen({ onStart }: TitleScreenProps) {
         justifyContent: "center",
         position: "relative",
         overflow: "hidden",
-        fontFamily: "'Courier New', Courier, monospace",
+        fontFamily: "'Space Mono', 'Courier New', monospace",
         cursor: "default",
       }}
     >

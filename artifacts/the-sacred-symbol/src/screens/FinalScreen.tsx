@@ -165,7 +165,7 @@ export default function FinalScreen({ onRestart }: FinalScreenProps) {
       display: "flex", flexDirection: "column",
       alignItems: "center", justifyContent: "center",
       padding: "40px 20px", position: "relative", overflow: "hidden",
-      fontFamily: "'Courier New', Courier, monospace",
+      fontFamily: "'Space Mono', 'Courier New', monospace",
     }}>
       {/* Background grid */}
       <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0.04 }}>
@@ -220,7 +220,7 @@ export default function FinalScreen({ onRestart }: FinalScreenProps) {
                   onClick={() => confirmChoice(opt.key)}
                   onMouseEnter={() => { setSelectedIdx(i); setInputMode("kb"); }}
                   style={{
-                    fontFamily: "'Courier New', Courier, monospace",
+                    fontFamily: "'Space Mono', 'Courier New', monospace",
                     background: isSelected ? "rgba(40,30,65,0.9)" : "rgba(14,14,26,0.8)",
                     border: `1px solid ${isSelected ? "rgba(140,100,220,0.55)" : "rgba(60,50,110,0.25)"}`,
                     color: isSelected ? "#c0a8e8" : "#706898",
@@ -275,7 +275,7 @@ export default function FinalScreen({ onRestart }: FinalScreenProps) {
             <button
               onClick={onRestart}
               style={{
-                fontFamily: "'Courier New', Courier, monospace",
+                fontFamily: "'Space Mono', 'Courier New', monospace",
                 background: "transparent",
                 border: "1px solid rgba(80,60,140,0.28)",
                 color: "#504070", padding: "9px 28px",
