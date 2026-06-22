@@ -392,18 +392,20 @@ export default function GameScreen({ onFinish }: Props) {
   useEffect(() => { switchLayerRef.current = switchLayer; }, [switchLayer]);
 
   // ── keyboard ──────────────────────────────────────────────────────────────
+  // Use e.code (physical key position) so controls work on ANY keyboard layout.
+  // e.key on Russian layout gives "ц"/"ф"/"ы"/"в"/"у" instead of w/a/s/d/e.
   useEffect(() => {
+    const MOVE_CODES = new Set(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","KeyW","KeyA","KeyS","KeyD"]);
     const dn = (e: KeyboardEvent) => {
-      const k = e.key;
-      if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","w","a","s","d","e","E","Tab"].includes(k)) {
+      const code = e.code;
+      if (MOVE_CODES.has(code) || code === "KeyE" || e.key === "Tab") {
         e.preventDefault();
       }
-      if (k === "e" || k === "E") { setInputMode("kb"); handleInteractRef.current(); return; }
-      if (k === "Tab") { setInputMode("kb"); switchLayerRef.current(1); return; }
-      keysRef.current.add(k);
-      setInputMode("kb");
+      if (code === "KeyE") { setInputMode("kb"); handleInteractRef.current(); return; }
+      if (e.key === "Tab") { setInputMode("kb"); switchLayerRef.current(1); return; }
+      if (MOVE_CODES.has(code)) { keysRef.current.add(code); setInputMode("kb"); }
     };
-    const up = (e: KeyboardEvent) => keysRef.current.delete(e.key);
+    const up = (e: KeyboardEvent) => { keysRef.current.delete(e.code); keysRef.current.delete(e.key); };
     window.addEventListener("keydown", dn);
     window.addEventListener("keyup", up);
     return () => { window.removeEventListener("keydown", dn); window.removeEventListener("keyup", up); };
@@ -742,10 +744,10 @@ export default function GameScreen({ onFinish }: Props) {
 
           if (gp.connected) { dx = gp.moveX; dy = gp.moveY; }
           if (dx === 0 && dy === 0) {
-            if (keys.has("ArrowLeft") || keys.has("a"))  dx = -1;
-            else if (keys.has("ArrowRight") || keys.has("d")) dx = 1;
-            if (keys.has("ArrowUp") || keys.has("w"))   dy = -1;
-            else if (keys.has("ArrowDown") || keys.has("s")) dy = 1;
+            if (keys.has("ArrowLeft") || keys.has("KeyA"))  dx = -1;
+            else if (keys.has("ArrowRight") || keys.has("KeyD")) dx = 1;
+            if (keys.has("ArrowUp") || keys.has("KeyW"))   dy = -1;
+            else if (keys.has("ArrowDown") || keys.has("KeyS")) dy = 1;
           }
 
           if (dx !== 0 || dy !== 0) {

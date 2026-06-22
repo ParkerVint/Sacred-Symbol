@@ -123,22 +123,22 @@ export default function FinalScreen({ onRestart }: FinalScreenProps) {
   useEffect(() => {
     const dn = (e: KeyboardEvent) => {
       if (!choice && phase >= 3) {
-        if (e.key === "ArrowDown" || e.key === "s") {
+        if (e.key === "ArrowDown" || e.code === "KeyS") {
           e.preventDefault();
           setSelectedIdx(i => Math.min(i + 1, CHOICES.length - 1));
           setInputMode("kb");
         }
-        if (e.key === "ArrowUp" || e.key === "w") {
+        if (e.key === "ArrowUp" || e.code === "KeyW") {
           e.preventDefault();
           setSelectedIdx(i => Math.max(i - 1, 0));
           setInputMode("kb");
         }
-        if (e.key === "Enter" || e.key === "e" || e.key === "E") {
+        if (e.key === "Enter" || e.code === "KeyE") {
           e.preventDefault();
           confirmChoice(CHOICES[selectedIdx].key);
         }
       }
-      if (choice && showRestart && (e.key === "Enter" || e.key === "r")) {
+      if (choice && showRestart && (e.key === "Enter" || e.code === "KeyR")) {
         onRestart();
       }
     };
