@@ -74,7 +74,7 @@ function DialogBox({
       background: "rgba(6,6,14,0.97)",
       border: "1px solid rgba(100,80,180,0.3)",
       padding: "18px 22px",
-      fontFamily: "'Courier New', Courier, monospace",
+      fontFamily: "'Space Mono', 'Courier New', monospace",
       boxShadow: "0 0 48px rgba(50,30,100,0.5)",
       animation: "dlgIn 0.18s ease",
     }}>
@@ -83,8 +83,10 @@ function DialogBox({
         <span style={{ float: "right", color: "#303060" }}>{pageIndex + 1} / {d.pages.length}</span>
       </div>
       <p style={{
-        color: "#c0c0dc", fontSize: "1rem", lineHeight: "1.9",
-        letterSpacing: "0.03em", margin: 0, minHeight: 62,
+        color: "#c8c8e0", fontSize: "1rem", lineHeight: "2.05",
+        letterSpacing: "0.02em", margin: 0, minHeight: 62,
+        fontFamily: "'IBM Plex Mono', 'Courier New', monospace",
+        fontWeight: 300,
       }}>
         {d.pages[pageIndex]}
       </p>
@@ -92,7 +94,7 @@ function DialogBox({
         <button
           onClick={isLast ? onClose : onNext}
           style={{
-            fontFamily: "'Courier New', Courier, monospace",
+            fontFamily: "'Space Mono', 'Courier New', monospace",
             background: "transparent",
             border: `1px solid ${isLast ? "rgba(160,100,255,0.4)" : "rgba(80,120,200,0.35)"}`,
             color: isLast ? "#9070d0" : "#5080b0",
@@ -123,8 +125,8 @@ function HUD({
       <div style={{
         position: "absolute", top: 14, left: "50%",
         transform: "translateX(-50%)",
-        fontFamily: "'Courier New', Courier, monospace",
-        color: lc.accent, fontSize: "0.82rem", letterSpacing: "0.28em",
+        fontFamily: "'Space Mono', 'Courier New', monospace",
+        color: lc.accent, fontSize: "0.82rem", letterSpacing: "0.22em",
         textTransform: "uppercase", pointerEvents: "none",
         textShadow: `0 0 14px ${lc.accent}80`,
         transition: "color 0.5s, text-shadow 0.5s",
@@ -136,8 +138,8 @@ function HUD({
       {/* Insights tracker */}
       <div style={{
         position: "absolute", top: 14, left: 18,
-        fontFamily: "'Courier New', Courier, monospace",
-        fontSize: "0.76rem", letterSpacing: "0.16em", lineHeight: 2,
+        fontFamily: "'Space Mono', 'Courier New', monospace",
+        fontSize: "0.72rem", letterSpacing: "0.1em", lineHeight: 2,
         color: "#303058", pointerEvents: "none", userSelect: "none",
       }}>
         <span style={{ color: state.collectedInsights.has(0) ? LAYER_COLORS[0].accent : "#252540" }}>▣ Форма</span>
@@ -152,8 +154,8 @@ function HUD({
         <div key={flashMsg} style={{
           position: "absolute", top: 42, left: "50%",
           transform: "translateX(-50%)",
-          fontFamily: "'Courier New', Courier, monospace",
-          color: "#c0c0dc", fontSize: "0.86rem", letterSpacing: "0.18em",
+          fontFamily: "'Space Mono', 'Courier New', monospace",
+          color: "#c0c0dc", fontSize: "0.82rem", letterSpacing: "0.12em",
           pointerEvents: "none", animation: "flashIn 0.3s ease",
           whiteSpace: "nowrap",
         }}>
@@ -166,8 +168,8 @@ function HUD({
         <div style={{
           position: "absolute", bottom: 96, left: "50%",
           transform: "translateX(-50%)",
-          fontFamily: "'Courier New', Courier, monospace",
-          color: "#6868a8", fontSize: "0.84rem", letterSpacing: "0.18em",
+          fontFamily: "'Space Mono', 'Courier New', monospace",
+          color: "#6868a8", fontSize: "0.8rem", letterSpacing: "0.1em",
           pointerEvents: "none", animation: "hintIn 0.25s ease",
           whiteSpace: "nowrap",
         }}>
@@ -178,8 +180,8 @@ function HUD({
       {/* Controls */}
       <div style={{
         position: "absolute", bottom: 14, right: 18,
-        fontFamily: "'Courier New', Courier, monospace",
-        color: "#20203a", fontSize: "0.72rem", letterSpacing: "0.12em",
+        fontFamily: "'Space Mono', 'Courier New', monospace",
+        color: "#20203a", fontSize: "0.68rem", letterSpacing: "0.06em",
         lineHeight: 1.9, textAlign: "right",
         pointerEvents: "none", userSelect: "none",
       }}>
