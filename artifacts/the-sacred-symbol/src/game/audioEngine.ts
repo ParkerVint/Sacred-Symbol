@@ -29,95 +29,233 @@ export function initAudio(): void {
   } catch { /* ignore in unsupported browsers */ }
 }
 
-/** Start the atmospheric drone. Safe to call multiple times — won't restart. */
+/**
+ * Mystical atmospheric ambient — 5 layers:
+ *  1. Phrygian drone (A + Bb flat-2nd = dark/ancient colour, beating oscillators)
+ *  2. Filtered noise  (stone wind, presence texture)
+ *  3. Floating whisper notes (Phrygian Dominant scale, random, slow envelopes)
+ *  4. Inharmonic bell resonances (gong/Tibetan bowl partials, long decay)
+ *  5. Rare sub-bass ritual pulse
+ * All layers share a procedurally generated reverb for cathedral spaciousness.
+ */
 export function startAmbient(): void {
   let ac: AudioContext;
   try { ac = getCtx(); } catch { return; }
   if (_ambientRunning) return;
   _ambientRunning = true;
 
-  _ambientGain = ac.createGain();
-  _ambientGain.gain.setValueAtTime(0, ac.currentTime);
-  _ambientGain.gain.linearRampToValueAtTime(0.09, ac.currentTime + 5);
-  _ambientGain.connect(getMaster());
+  const now = ac.currentTime;
 
-  // Sub-bass drone: A1 + slight detunes for beating effect
-  const drones: [number, number, number][] = [
-    [55.00, 0.50, 0.04],
-    [55.35, 0.25, 0.07],
-    [82.41, 0.30, 0.05],  // E2 — fifth
-    [110.00, 0.18, 0.03], // A2 — octave
+  // Master ambient bus — slow fade-in over 8 s
+  _ambientGain = ac.createGain();
+  _ambientGain.gain.setValueAtTime(0, now);
+  _ambientGain.gain.linearRampToValueAtTime(0.30, now + 8);
+  _ambientGain.connect(getMaster());
+  const ag = _ambientGain; // local ref for closures
+
+  // ── Reverb: procedural impulse response (3.6 s exponential noise decay) ──
+  const irLen = Math.floor(ac.sampleRate * 3.6);
+  const ir = ac.createBuffer(2, irLen, ac.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = ir.getChannelData(ch);
+    for (let i = 0; i < irLen; i++) {
+      d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / irLen, 1.9)
+             * (ch === 1 ? 0.85 + Math.random() * 0.3 : 1); // L/R decorrelation
+    }
+  }
+  const reverb = ac.createConvolver();
+  reverb.buffer = ir;
+  const rvbGain = ac.createGain();
+  rvbGain.gain.setValueAtTime(0.48, now);
+  reverb.connect(rvbGain);
+  rvbGain.connect(ag);
+
+  // Helper: connect a gain node to both dry bus and reverb send
+  const wire = (g: GainNode, dry: number, wet: number) => {
+    const dG = ac.createGain(); dG.gain.setValueAtTime(dry, now);
+    const wG = ac.createGain(); wG.gain.setValueAtTime(wet, now);
+    g.connect(dG); dG.connect(ag);
+    g.connect(wG); wG.connect(reverb);
+  };
+
+  // ── Layer 1: Phrygian tonal drones ────────────────────────────────────
+  // [freq Hz, amplitude, pitchLFO rate, ampLFO rate]
+  // A1=55 (root), Bb1=58.27 (b2 — Phrygian darkness), E2=82.41 (fifth)
+  const DRONES: [number, number, number, number][] = [
+    [55.00,  0.38, 0.038, 0.022], // A1  root — heavy
+    [55.26,  0.15, 0.072, 0.031], // A1 +9¢   beating with root
+    [58.27,  0.14, 0.055, 0.018], // Bb1 b2   Phrygian dark colour
+    [82.41,  0.20, 0.047, 0.027], // E2  5th
+    [110.00, 0.11, 0.029, 0.041], // A2  octave
+    [174.61, 0.05, 0.088, 0.035], // F3  m6    cold upper shimmer
   ];
 
-  drones.forEach(([freq, vol, lfoRate], i) => {
+  DRONES.forEach(([freq, vol, pRate, aRate], i) => {
     const osc = ac.createOscillator();
-    const g = ac.createGain();
+    const g   = ac.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, ac.currentTime);
-    g.gain.setValueAtTime(vol, ac.currentTime);
-    osc.connect(g);
-    g.connect(_ambientGain!);
+    osc.frequency.setValueAtTime(freq, now);
+    g.gain.setValueAtTime(vol, now);
 
-    // Slow frequency drift — makes the drone feel alive
-    const lfo = ac.createOscillator();
-    const lfoG = ac.createGain();
-    lfo.frequency.setValueAtTime(lfoRate + i * 0.008, ac.currentTime);
-    lfoG.gain.setValueAtTime(0.25, ac.currentTime);
-    lfo.connect(lfoG);
-    lfoG.connect(osc.frequency);
-    lfo.start();
-    osc.start();
+    // Amplitude breathe — each drone breathes at a different rate
+    const aLFO = ac.createOscillator();
+    const aLFOG = ac.createGain();
+    aLFO.frequency.setValueAtTime(aRate, now);
+    aLFOG.gain.setValueAtTime(vol * 0.38, now);
+    aLFO.connect(aLFOG); aLFOG.connect(g.gain);
+
+    // Pitch drift — slow microtonality
+    const pLFO = ac.createOscillator();
+    const pLFOG = ac.createGain();
+    pLFO.frequency.setValueAtTime(pRate + i * 0.009, now);
+    pLFOG.gain.setValueAtTime(0.28, now);
+    pLFO.connect(pLFOG); pLFOG.connect(osc.frequency);
+
+    osc.connect(g);
+    wire(g, 0.65, 0.35); // mostly dry — drones carry the room
+    aLFO.start(now); pLFO.start(now); osc.start(now);
   });
 
-  // High shimmer: sawtooth through lowpass — gives a subtle timbral texture
-  const shimmer = ac.createOscillator();
-  const shimFilter = ac.createBiquadFilter();
-  const shimGain = ac.createGain();
-  shimmer.type = 'sawtooth';
-  shimmer.frequency.setValueAtTime(330, ac.currentTime);
-  shimFilter.type = 'lowpass';
-  shimFilter.frequency.setValueAtTime(550, ac.currentTime);
-  shimFilter.Q.setValueAtTime(2, ac.currentTime);
-  shimGain.gain.setValueAtTime(0.018, ac.currentTime);
-  shimmer.connect(shimFilter);
-  shimFilter.connect(shimGain);
-  shimGain.connect(_ambientGain!);
+  // ── Layer 2: Filtered noise — "wind through ancient stone" ────────────
+  const nBuf = ac.createBuffer(1, ac.sampleRate * 8, ac.sampleRate);
+  const nd   = nBuf.getChannelData(0);
+  for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
 
-  // Breathing amplitude on shimmer
-  const breathLFO = ac.createOscillator();
-  const breathG = ac.createGain();
-  breathLFO.frequency.setValueAtTime(0.09, ac.currentTime);
-  breathG.gain.setValueAtTime(0.01, ac.currentTime);
-  breathLFO.connect(breathG);
-  breathG.connect(shimGain.gain);
-  breathLFO.start();
-  shimmer.start();
+  const nSrc = ac.createBufferSource();
+  nSrc.buffer = nBuf;
+  nSrc.loop   = true;
 
-  // Very sparse high ping — occasional presence tone (every ~30s)
-  const schedulePing = () => {
+  const nHP = ac.createBiquadFilter(); nHP.type = 'highpass';  nHP.frequency.setValueAtTime(650, now);
+  const nLP = ac.createBiquadFilter(); nLP.type = 'lowpass';   nLP.frequency.setValueAtTime(2100, now); nLP.Q.setValueAtTime(0.7, now);
+  const nG  = ac.createGain();         nG.gain.setValueAtTime(0.020, now);
+
+  // Slow shimmer on noise amplitude
+  const nLFO = ac.createOscillator();
+  const nLFOG = ac.createGain();
+  nLFO.frequency.setValueAtTime(0.052, now);
+  nLFOG.gain.setValueAtTime(0.008, now);
+  nLFO.connect(nLFOG); nLFOG.connect(nG.gain);
+
+  nSrc.connect(nHP); nHP.connect(nLP); nLP.connect(nG);
+  wire(nG, 0.4, 0.6); // more reverb — noise sounds diffuse
+  nLFO.start(now); nSrc.start(now);
+
+  // ── Layer 3: Mystical floating notes (A Phrygian Dominant scale) ──────
+  // Scale degrees: 1, b2, 3, 4, 5, b6, b7  (A, Bb, C#, D, E, F, G)
+  const WHISPER_NOTES = [220.0, 233.08, 277.18, 293.66, 329.63, 349.23, 415.30,
+                          440.0, 466.16, 554.37, 587.33, 659.26];
+
+  const scheduleWhisper = () => {
     if (!_ambientRunning) return;
-    const delay = 18 + Math.random() * 24;
+    const delay = 5 + Math.random() * 12; // every 5–17 s
     setTimeout(() => {
-      if (!_ambientRunning || !_ambientGain) return;
+      if (!_ambientRunning) return;
       try {
-        const ac2 = getCtx();
-        const pingOsc = ac2.createOscillator();
-        const pingGain = ac2.createGain();
-        const freq = [880, 1108, 1318][Math.floor(Math.random() * 3)];
-        pingOsc.type = 'sine';
-        pingOsc.frequency.setValueAtTime(freq, ac2.currentTime);
-        pingGain.gain.setValueAtTime(0, ac2.currentTime);
-        pingGain.gain.linearRampToValueAtTime(0.04, ac2.currentTime + 0.05);
-        pingGain.gain.exponentialRampToValueAtTime(0.001, ac2.currentTime + 3.5);
-        pingOsc.connect(pingGain);
-        pingGain.connect(_ambientGain!);
-        pingOsc.start(ac2.currentTime);
-        pingOsc.stop(ac2.currentTime + 3.6);
+        const a2 = getCtx();
+        const t  = a2.currentTime;
+        const count = Math.random() < 0.22 ? 2 : 1; // occasionally two notes
+        for (let n = 0; n < count; n++) {
+          const freq = WHISPER_NOTES[Math.floor(Math.random() * WHISPER_NOTES.length)];
+          const atk  = 0.8 + Math.random() * 1.0;
+          const hold = 0.7 + Math.random() * 2.0;
+          const rel  = 3.0 + Math.random() * 4.0;
+          const vol  = 0.016 + Math.random() * 0.018;
+          const t0   = t + n * 0.5;
+
+          const osc = a2.createOscillator();
+          const g   = a2.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq * (0.997 + Math.random() * 0.006), t0);
+          g.gain.setValueAtTime(0.0001, t0);
+          g.gain.linearRampToValueAtTime(vol, t0 + atk);
+          g.gain.setValueAtTime(vol * 0.75, t0 + atk + hold);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + atk + hold + rel);
+          osc.connect(g);
+
+          // Whispers are mostly wet — they float in from the reverb space
+          const dG = a2.createGain(); dG.gain.setValueAtTime(0.08, t0);
+          const wG = a2.createGain(); wG.gain.setValueAtTime(0.92, t0);
+          g.connect(dG); dG.connect(ag);
+          g.connect(wG); wG.connect(reverb);
+
+          osc.start(t0); osc.stop(t0 + atk + hold + rel + 0.2);
+        }
       } catch { /* ignore */ }
-      schedulePing();
+      scheduleWhisper();
     }, delay * 1000);
   };
-  schedulePing();
+  // First whisper note at 4 s to establish mystery early
+  setTimeout(() => scheduleWhisper(), 4000);
+
+  // ── Layer 4: Inharmonic bell resonances (gong / Tibetan bowl) ─────────
+  // Inharmonic partial ratios: classic gong spectrum
+  const BELL_ROOTS    = [110, 130.81, 146.83, 164.81, 196.0, 220];
+  const BELL_PARTIALS = [1.0, 2.756, 5.404, 8.933]; // inharmonic gong partials
+
+  const scheduleBell = (initialDelay = 0) => {
+    if (!_ambientRunning) return;
+    const delay = initialDelay || (15 + Math.random() * 25);
+    setTimeout(() => {
+      if (!_ambientRunning) return;
+      try {
+        const a2   = getCtx();
+        const t    = a2.currentTime;
+        const root = BELL_ROOTS[Math.floor(Math.random() * BELL_ROOTS.length)];
+
+        BELL_PARTIALS.forEach((ratio, i) => {
+          if (i === 3 && Math.random() < 0.45) return; // 4th partial optional
+          const freq = root * ratio;
+          if (freq > 2200) return;
+          const vols = [0.10, 0.052, 0.024, 0.011];
+          const durs = [9.5,  6.5,   4.2,   2.8];
+
+          const osc = a2.createOscillator();
+          const g   = a2.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.linearRampToValueAtTime(vols[i], t + 0.014);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + durs[i]);
+          osc.connect(g);
+
+          // Bells: heavily reverbed (they ring inside the space)
+          const dG = a2.createGain(); dG.gain.setValueAtTime(0.18, t);
+          const wG = a2.createGain(); wG.gain.setValueAtTime(0.82, t);
+          g.connect(dG); dG.connect(ag);
+          g.connect(wG); wG.connect(reverb);
+
+          osc.start(t); osc.stop(t + durs[i] + 0.1);
+        });
+      } catch { /* ignore */ }
+      scheduleBell(); // recurse with normal delay
+    }, delay * 1000);
+  };
+  scheduleBell(3); // first bell at 3 s — establishes atmosphere immediately
+
+  // ── Layer 5: Rare sub-bass ritual pulse ───────────────────────────────
+  const schedulePulse = () => {
+    if (!_ambientRunning) return;
+    const delay = 42 + Math.random() * 58; // every 42–100 s
+    setTimeout(() => {
+      if (!_ambientRunning) return;
+      try {
+        const a2 = getCtx();
+        const t  = a2.currentTime;
+        const osc = a2.createOscillator();
+        const g   = a2.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(55, t);
+        osc.frequency.exponentialRampToValueAtTime(27, t + 1.0);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(0.42, t + 0.05);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 2.2);
+        osc.connect(g); g.connect(ag);
+        osc.start(t); osc.stop(t + 2.3);
+      } catch { /* ignore */ }
+      schedulePulse();
+    }, delay * 1000);
+  };
+  schedulePulse();
 }
 
 /** Fade out and stop the ambient drone */
